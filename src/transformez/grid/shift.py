@@ -76,6 +76,29 @@ class ShiftGrid:
     def bounds(self):
         return self.region.to_bbox()
 
+    @property
+    def valid_mask(self) -> np.ndarray:
+        """Mask of cells containing valid vertical shifts."""
+        return np.isfinite(self.array)
+
+    @property
+    def valid_count(self) -> int:
+        """Number of cells containing valid vertical shifts."""
+        return int(np.count_nonzero(self.valid_mask))
+
+    @property
+    def coverage(self) -> float:
+        """Fraction of grid cells containing valid shifts (0–1)."""
+        if self.array.size == 0:
+            return 0.0
+
+        return self.valid_count / self.array.size
+
+    @property
+    def has_coverage(self) -> bool:
+        """Whether any valid vertical transformation is available."""
+        return bool(self.valid_mask.any())
+
     def storage_key(self) -> str:
         parts = [
             self.generation_key,
