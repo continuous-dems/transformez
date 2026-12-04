@@ -9,10 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* Shift grid coverage inspection through the ShiftGrid API, including valid-cell counts, coverage fractions, and validity masks.
 * A `py.typed` marker, so type checkers read transformez's type annotations in code that uses it.
 
 ### Fixed
 
+* Distinguish unavailable vertical transformations from valid zero shifts and identity transformations in execution diagnostics.
+* Report valid transformation coverage and calculate shift statistics using valid cells only.
+* Preserve valid zero-valued shifts in grid previews.
+* Prevent empty-subset runtime warnings during global tidal model processing.
+* Improve transformation exception logging.
 * Shift grids (`GridWriter.write`) and cached remote grid subsets are written to a temporary file and moved into place atomically, so a thread or process reading a shared cached grid never sees a partly written one.
 
 ## [1.0.1] - 2026-10-16
