@@ -253,7 +253,7 @@ class GridEngine:
 
                     raise GridCorruptionError(real_path) from exc
 
-                raise ValueError("Failed to reproject %s", source) from exc
+                raise ValueError(f"Failed to reproject {source}") from exc
 
         return mosaic
 
