@@ -696,13 +696,11 @@ class GridEngine:
 
         except Exception as exc:
             logger.exception(
-                "Failed to generate shift grid: %s -> %s",
+                "Failed to apply shift grid: %s -> %s",
                 shift_grid.source_reference,
                 shift_grid.target_reference,
             )
-            raise RuntimeError(
-                "Transformation failed to generate a shift grid."
-            ) from exc
+            raise RuntimeError("Transformation failed to apply a shift grid.") from exc
 
     @staticmethod
     def reproject_grid(
