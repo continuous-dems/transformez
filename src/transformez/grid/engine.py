@@ -253,8 +253,7 @@ class GridEngine:
 
                     raise GridCorruptionError(real_path) from exc
 
-                logger.exception("Failed to reproject %s: %s", source, exc)
-                raise
+                raise ValueError("Failed to reproject %s", source) from exc
 
         return mosaic
 
@@ -695,9 +694,15 @@ class GridEngine:
             logger.info(f"Successfully wrote transformed DEM to: {dst_dem}")
             return True
 
-        except Exception as e:
-            logger.exception(f"Failed to apply shift to DEM: {e}")
-            return False
+        except Exception as exc:
+            logger.exception(
+                "Failed to generate shift grid: %s -> %s",
+                shift_grid.source_reference,
+                shift_grid.target_reference,
+            )
+            raise RuntimeError(
+                "Transformation failed to generate a shift grid."
+            ) from exc
 
     @staticmethod
     def reproject_grid(
