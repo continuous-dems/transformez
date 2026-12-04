@@ -395,13 +395,16 @@ class GridFetcher:
             if np.isfinite(mss_grid).any():
                 desc.append("DTU25_MSS")
         except Exception:
+            ## TODO: zeros are a valid output, this should return nan.
             return np.zeros((self.ny, self.nx), dtype=np.float32), "Global Chain Failed"
 
         if datum_name in ("lat", "hat"):
             try:
                 lat_grid = self._get_grid("seanoe", "lat")
-                if np.nanmean(lat_grid) > 0:
-                    lat_grid *= -1.0
+                if np.any(~np.isnan(lat_grid)):
+                    if np.nanmean(lat_grid) > 0:
+                        lat_grid *= -1.0
+
                 tidal_shift += lat_grid if datum_name == "lat" else lat_grid * -1.0
                 desc.append(f"Global({datum_name.upper()})")
             except Exception:

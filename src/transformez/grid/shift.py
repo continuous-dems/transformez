@@ -76,6 +76,29 @@ class ShiftGrid:
     def bounds(self):
         return self.region.to_bbox()
 
+    @property
+    def valid_mask(self) -> np.ndarray:
+        """Mask of cells containing valid vertical shifts."""
+        return np.isfinite(self.array)
+
+    @property
+    def valid_count(self) -> int:
+        """Number of cells containing valid vertical shifts."""
+        return int(np.count_nonzero(self.valid_mask))
+
+    @property
+    def coverage(self) -> float:
+        """Fraction of grid cells containing valid shifts (0–1)."""
+        if self.array.size == 0:
+            return 0.0
+
+        return self.valid_count / self.array.size
+
+    @property
+    def has_coverage(self) -> bool:
+        """Whether any valid vertical transformation is available."""
+        return bool(self.valid_mask.any())
+
     def storage_key(self) -> str:
         parts = [
             self.generation_key,
@@ -390,29 +413,54 @@ def build_shift_grid(
 
         if verbose or logger.isEnabledFor(logging.DEBUG):
             logger.info("-" * 60)
-            logger.info(f"Transformation Execution Trace: {datum_in} -> {datum_out}")
+            logger.info(
+                "Transformation Execution Trace: %s -> %s",
+                datum_in,
+                datum_out,
+            )
 
-            if not trace:
-                logger.info("  ✓ Identity Transformation (No Shift Applied)")
+            if not plan.steps:
+                logger.info("  Identity Transformation (No Shift Required)")
             else:
                 for step_desc in trace:
-                    logger.info(f"  {step_desc}")
+                    logger.info("  %s", step_desc)
 
-            if np.any(shift_array) and not np.isnan(shift_array).all():
-                mean_shift = np.nanmean(shift_array)
-                min_shift = np.nanmin(shift_array)
-                max_shift = np.nanmax(shift_array)
-                logger.info(
-                    f"  => Total Shift Applied (Mean: {mean_shift:.3f}m | "
-                    f"Min: {min_shift:.3f}m | Max: {max_shift:.3f}m)"
-                )
+            valid_mask = np.isfinite(shift_array)
+            valid_count = int(np.count_nonzero(valid_mask))
+            total_count = shift_array.size
+
+            coverage = 100.0 * valid_count / total_count if total_count else 0.0
+
+            logger.info(
+                "  => Valid transformation coverage: %.2f%% (%d/%d cells)",
+                coverage,
+                valid_count,
+                total_count,
+            )
+
+            if valid_count == 0:
+                logger.info("  => No valid vertical transformation available.")
             else:
-                logger.info("  => Total Shift Applied (Zero / Identity)")
+                valid_values = shift_array[valid_mask]
+
+                if not np.any(valid_values):
+                    logger.info("  => Zero vertical shift across valid cells.")
+                else:
+                    logger.info(
+                        "  => Vertical Shift (Mean: %.3fm | Min: %.3fm | Max: %.3fm)",
+                        np.mean(valid_values, dtype=np.float64),
+                        np.min(valid_values),
+                        np.max(valid_values),
+                    )
 
             logger.info("-" * 60)
 
     except Exception as exc:
-        logger.exception("fail: {exc}")
+        logger.exception(
+            "Failed to generate shift grid: %s -> %s",
+            datum_in,
+            datum_out,
+        )
         raise RuntimeError("Transformation failed to generate a shift grid.") from exc
 
     report_progress(progress_callback, 90, "finalize", "Transformation complete.")
