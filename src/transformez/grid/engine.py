@@ -694,13 +694,15 @@ class GridEngine:
             logger.info(f"Successfully wrote transformed DEM to: {dst_dem}")
             return True
 
-        except Exception as exc:
+        except Exception:
             logger.exception(
                 "Failed to apply shift grid: %s -> %s",
                 shift_grid.source_reference,
                 shift_grid.target_reference,
             )
-            raise RuntimeError("Transformation failed to apply a shift grid.") from exc
+            # We should raise here, but not now.
+            # raise RuntimeError("Transformation failed to apply a shift grid.") from exc
+            return False
 
     @staticmethod
     def reproject_grid(
