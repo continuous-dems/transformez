@@ -456,7 +456,11 @@ def build_shift_grid(
             logger.info("-" * 60)
 
     except Exception as exc:
-        logger.exception("fail: {exc}")
+        logger.exception(
+            "Failed to generate shift grid: %s -> %s",
+            datum_in,
+            datum_out,
+        )
         raise RuntimeError("Transformation failed to generate a shift grid.") from exc
 
     report_progress(progress_callback, 90, "finalize", "Transformation complete.")
