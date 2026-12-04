@@ -400,8 +400,10 @@ class GridFetcher:
         if datum_name in ("lat", "hat"):
             try:
                 lat_grid = self._get_grid("seanoe", "lat")
-                if np.nanmean(lat_grid) > 0:
-                    lat_grid *= -1.0
+                if np.any(~np.isnan(lat_grid)):
+                    if np.nanmean(lat_grid) > 0:
+                        lat_grid *= -1.0
+
                 tidal_shift += lat_grid if datum_name == "lat" else lat_grid * -1.0
                 desc.append(f"Global({datum_name.upper()})")
             except Exception:
