@@ -58,16 +58,33 @@ class GridCorruptionError(Exception):
 
 def plot_grid(
     grid_array: np.ndarray,
-    region: Region | str,
+    region: Region | str | list[float],
     title: str = "Vertical Shift Preview",
 ) -> None:
-    """Plot the transformation grid using Matplotlib."""
+    """Plot the transformation grid using Matplotlib.
+
+    Requires the 'preview' extra to be installed.
+
+    Args:
+        grid_array: 2D array of vertical shift values.
+        region: Geographic region object or bounds list/string.
+        title: Plot title.
+    """
 
     try:
         import matplotlib.pyplot as plt
     except ImportError:
         logger.warning("Matplotlib is not installed. Cannot generate preview.")
         return
+
+    if isinstance(region, Region):
+        region_obj = region.copy()
+    else:
+        regions = parse_region(region)
+        if not regions:
+            logger.error(f"Could not parse region: {region}")
+            return None
+        region_obj = regions[0]
 
     masked_data = np.ma.masked_where(
         ~np.isfinite(grid_array) | (grid_array == -9999),
@@ -77,14 +94,6 @@ def plot_grid(
     if masked_data.count() == 0:
         logger.warning("Preview skipped: Grid contains no valid data.")
         return
-
-    if isinstance(region, Region):
-        region_obj = region.copy()
-    else:
-        regions = parse_region(region)
-        if not regions:
-            raise ValueError(f"Could not parse region: {region}")
-        region_obj = regions[0]
 
     plt.figure(figsize=(10, 6))
     plot_region = [region_obj.xmin, region_obj.xmax, region_obj.ymin, region_obj.ymax]
