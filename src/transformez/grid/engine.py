@@ -694,7 +694,7 @@ class GridEngine:
             logger.info(f"Successfully wrote transformed DEM to: {dst_dem}")
             return True
 
-        except Exception:
+        except Exception as _exc:
             logger.exception(
                 "Failed to apply shift grid: %s -> %s",
                 shift_grid.source_reference,
