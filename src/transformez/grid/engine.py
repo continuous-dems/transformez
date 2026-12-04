@@ -70,7 +70,8 @@ def plot_grid(
         return
 
     masked_data = np.ma.masked_where(
-        (np.isnan(grid_array)) | (grid_array == -9999) | (grid_array == 0), grid_array
+        ~np.isfinite(grid_array) | (grid_array == -9999),
+        grid_array,
     )
 
     if masked_data.count() == 0:

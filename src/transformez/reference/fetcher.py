@@ -395,6 +395,7 @@ class GridFetcher:
             if np.isfinite(mss_grid).any():
                 desc.append("DTU25_MSS")
         except Exception:
+            ## TODO: zeros are a valid output, this should return nan.
             return np.zeros((self.ny, self.nx), dtype=np.float32), "Global Chain Failed"
 
         if datum_name in ("lat", "hat"):
