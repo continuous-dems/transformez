@@ -7,13 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-22
 ### Added
 
+* Coverage-dependent transformation replanning using registered global tidal proxy references.
+* Execution trace reporting of global proxy fallback decisions, with preservation of requested and effective transformation plans.
+* Regression tests for regional/global fallback, native frame consistency and missing model coverage.
 * Shift grid coverage inspection through the ShiftGrid API, including valid-cell counts, coverage fractions, and validity masks.
 * A `py.typed` marker, so type checkers read transformez's type annotations in code that uses it.
 
+### Changed
+
+* Discover regional VDatum coverage before acquiring regional geoid models, avoiding unnecessary model acquisition outside supported regions.
+* Improve distinction between absent geographic coverage and model acquisition or processing failures.
+* Strengthen global tidal model validation while preserving partial coverage and valid zero-valued shifts.
+
 ### Fixed
 
+* Restore automatic global tidal proxy fallback outside regional VDatum coverage, resolving failures in worldwide elevation processing workflows introduced during the reference architecture refactor.
+* Ensure fallback transformations use the appropriate native reference frames without incorporating obsolete frame corrections.
+* Prevent failed global model acquisition from silently producing zero or incomplete vertical transformations.
+* Correct handling of entirely empty regional coverage mosaics and valid zero-valued tidal surfaces.
 * Distinguish unavailable vertical transformations from valid zero shifts and identity transformations in execution diagnostics.
 * Report valid transformation coverage and calculate shift statistics using valid cells only.
 * Preserve valid zero-valued shifts in grid previews.

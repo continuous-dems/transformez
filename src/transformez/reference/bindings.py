@@ -19,7 +19,14 @@ from .types import VerticalReference, VerticalKind, AxisDirection
 
 @dataclass(frozen=True, slots=True)
 class OperationBinding:
-    """Instructions for how to route and execute a specific reference."""
+    """Instructions for realizing and transforming a reference.
+
+    global_proxy:
+        Optional reference ID identifying an approximate global
+        realization. May be used for spatial compositing where
+        regional coverage is incomplete, or execution-time
+        replanning where regional coverage is entirely absent.
+    """
 
     reference_id: str
     engine: Literal["vdatum_grid", "geoid_grid", "global_model", "htdp", "proj"]
@@ -171,7 +178,7 @@ CUSTOM_VERTICAL_REFERENCES = {
     ),
     "epsg:5714": VerticalReference(
         id="epsg:5714",
-        name="Mean Lower Low Water (Generic)",
+        name="Mean Sea Level (Generic)",
         kind=VerticalKind.TIDAL_HEIGHT,
         axis_direction=AxisDirection.UP,
         unit_name="metre",
