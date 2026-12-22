@@ -11,7 +11,7 @@ Execute a resolved TransformationPlan and accumulate the execution trace.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -23,8 +23,12 @@ from .planner import (
     GridOperation,
     PlanOperation,
     TransformationPlan,
+    TransformationPlanner,
 )
 from transformez.engines.htdp import HTDP
+
+from .parser import parse_reference
+from .resolver import resolve_reference
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +39,16 @@ class ExecutionError(RuntimeError):
 
 class UnsupportedOperationError(ExecutionError):
     """Raised when the executor cannot execute a planned operation."""
+
+
+class NoCoverageError(ExecutionError):
+    """A planned operation has no usable geographic coverage."""
+
+    def __init__(self, operation: GridOperation):
+        self.operation = operation
+        super().__init__(
+            f"No geographic coverage for {operation.reference.reference.id!r}."
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +77,8 @@ class ExecutionResult:
     shift: np.ndarray
     plan: TransformationPlan
     trace: list[str]  # Stores the human-readable trace of executed steps
+
+    requested_plan: TransformationPlan | None = None
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -96,7 +112,94 @@ class TransformationExecutor:
 
         self.htdp = htdp or HTDP(verbose=context.verbose)
 
-    def execute(self, plan: TransformationPlan) -> ExecutionResult:
+    def _replan_with_fallback(
+        self,
+        plan: TransformationPlan,
+        operation: GridOperation,
+    ) -> TransformationPlan:
+        """Rebuild a plan using a declared fallback realization."""
+
+        fallback_id = operation.binding.global_proxy
+
+        if fallback_id is None:
+            raise NoCoverageError(operation)
+
+        if operation.direction == "to_native":
+            endpoint = plan.source
+        else:
+            endpoint = plan.target
+
+        fallback = resolve_reference(
+            parse_reference(fallback_id),
+            inherited_horizontal=endpoint.horizontal,
+            default_epoch=endpoint.coordinate_epoch,
+        )
+
+        if fallback.vertical is None:
+            raise ExecutionError(f"Fallback {fallback_id!r} has no vertical reference.")
+
+        effective_endpoint = replace(
+            endpoint,
+            vertical=fallback.vertical,
+        )
+
+        logger.warning(
+            "No regional coverage for %s; using global proxy %s.",
+            operation.reference.reference.id,
+            fallback_id,
+        )
+
+        if operation.direction == "to_native":
+            source = effective_endpoint
+            target = plan.target
+        else:
+            source = plan.source
+            target = effective_endpoint
+
+        return TransformationPlanner.build_plan(source, target)
+
+    def execute(
+        self,
+        plan: TransformationPlan,
+    ) -> ExecutionResult:
+        """Execute a plan, applying declared coverage fallbacks."""
+
+        effective_plan = plan
+        fallback_trace: list[str] = []
+        attempted: set[tuple[str, str]] = set()
+
+        while True:
+            try:
+                result = self._execute_plan(effective_plan)
+
+                return replace(
+                    result,
+                    requested_plan=plan,
+                    trace=fallback_trace + result.trace,
+                )
+
+            except NoCoverageError as exc:
+                operation = exc.operation
+                reference_id = operation.reference.reference.id
+                fallback_id = operation.binding.global_proxy
+
+                key = (reference_id, operation.direction)
+
+                if fallback_id is None or key in attempted:
+                    raise
+
+                attempted.add(key)
+
+                effective_plan = self._replan_with_fallback(
+                    effective_plan,
+                    operation,
+                )
+
+                fallback_trace.append(
+                    f"Fallback: {reference_id} -> {fallback_id} (no regional coverage)"
+                )
+
+    def _execute_plan(self, plan: TransformationPlan) -> ExecutionResult:
         """Execute all vertical operations in a transformation plan."""
 
         shift = np.zeros(
@@ -187,10 +290,11 @@ class TransformationExecutor:
         )
 
         if shift is None:
-            raise ExecutionError(
-                f"Unable to build VDatum shift for "
-                f"{operation.reference.reference.id!r}."
-            )
+            raise NoCoverageError(operation)
+            # raise ExecutionError(
+            #     f"Unable to build VDatum shift for "
+            #     f"{operation.reference.reference.id!r}."
+            # )
 
         return shift, f"VDatum({datum_name}) -> {source_desc}"
 

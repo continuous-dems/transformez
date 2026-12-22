@@ -385,34 +385,43 @@ class GridFetcher:
         datum_name: str,
         model: str = "fes2014",
     ) -> Tuple[np.ndarray, str]:
-        """Build shift: global tidal reference -> WGS84-native ellipsoid."""
-        datum_name = datum_name.split(":")[-1] if ":" in datum_name else datum_name
-        tidal_shift = np.zeros((self.ny, self.nx), dtype=np.float32)
-        desc: list[str] = []
+        """Build shift: global tidal reference -> WGS84 ellipsoid."""
 
-        try:
-            mss_grid = self._get_grid("transformez.dtu", "mss25")
-            if np.isfinite(mss_grid).any():
-                desc.append("DTU25_MSS")
-        except Exception:
-            ## TODO: zeros are a valid output, this should return nan.
-            return np.zeros((self.ny, self.nx), dtype=np.float32), "Global Chain Failed"
+        datum_name = datum_name.split(":")[-1].casefold()
 
-        if datum_name in ("lat", "hat"):
-            try:
-                lat_grid = self._get_grid("seanoe", "lat")
-                if np.any(~np.isnan(lat_grid)):
-                    if np.nanmean(lat_grid) > 0:
-                        lat_grid *= -1.0
+        if datum_name not in {"mss", "lat", "hat"}:
+            raise MissingGridError(f"Unsupported global reference '{datum_name}'.")
 
-                tidal_shift += lat_grid if datum_name == "lat" else lat_grid * -1.0
-                desc.append(f"Global({datum_name.upper()})")
-            except Exception:
-                pass
+        mss_grid = self._get_grid("transformez.dtu", "mss25")
 
-        # Intentionally do not fill global-model NaNs here. Missing global coverage
-        # remains missing until the coastal compositor decides how it may be used.
-        return mss_grid + tidal_shift, " + ".join(desc)
+        if not np.isfinite(mss_grid).any():
+            raise MissingGridError("DTU25 MSS contains no valid regional coverage.")
+
+        desc = ["DTU25_MSS"]
+        shift = mss_grid
+
+        if datum_name in {"lat", "hat"}:
+            lat_grid = self._get_grid("seanoe", "lat")
+
+            if not np.isfinite(lat_grid).any():
+                raise MissingGridError(
+                    f"Global tidal model '{model}' contains no valid LAT coverage."
+                )
+
+            if np.nanmean(lat_grid) > 0:
+                lat_grid = -lat_grid
+
+            tidal_shift = lat_grid if datum_name == "lat" else -lat_grid
+
+            shift = mss_grid + tidal_shift
+            desc.append(f"Global({datum_name.upper()})")
+
+        if not np.isfinite(shift).any():
+            raise MissingGridError(
+                f"Global chain for '{datum_name}' contains no valid shift cells."
+            )
+
+        return shift, " + ".join(desc)
 
     def _vdatum_registry(self) -> dict[str, str]:
         return parse_vdatum_registry(self.cache_dir / "vdatum" / "tidal_area.inf")
@@ -594,6 +603,12 @@ class GridFetcher:
 
                 pairs.append((tidal_path, tss_path))
 
+            if files and not pairs:
+                raise MissingGridError(
+                    f"VDatum resources were found for '{datum_name}', "
+                    "but no coherent coverage pairs could be constructed."
+                )
+
         def pair_priority(pair: tuple[Path | None, Path]):
             tidal_path, tss_path = pair
             priority_path = tidal_path or tss_path
@@ -676,14 +691,16 @@ class GridFetcher:
         All VDatum generations are therefore comparable before mosaicing.
         """
         tss = self._load_single_grid(tss_path)
-        if np.isnan(tss).all() or (tss == 0).all():
+        if not np.isfinite(tss).any():
+            # if np.isnan(tss).all() or (tss == 0).all():
             return np.full((self.ny, self.nx), np.nan, dtype=np.float32), "TSS Empty"
 
         if tidal_path is None:
             tidal_to_tss = -tss
         else:
             tidal = self._load_single_grid(tidal_path)
-            if np.isnan(tidal).all() or (tidal == 0).all():
+            if not np.isfinite(tidal).any():
+                # if np.isnan(tidal).all() or (tidal == 0).all():
                 return (
                     np.full((self.ny, self.nx), np.nan, dtype=np.float32),
                     "Tidal Empty",
@@ -746,9 +763,13 @@ class GridFetcher:
         datum_name: str,
         canonical_geoid: np.ndarray,
         canonical_frame: str,
+        pairs: list[tuple[Path | None, Path]] | None = None,
     ) -> tuple[np.ndarray, list[str]]:
         """Build a priority mosaic from complete, normalized VDatum coverages."""
-        pairs = self._fetch_vdatum_coverage_paths(datum_name)
+
+        if pairs is None:
+            pairs = self._fetch_vdatum_coverage_paths(datum_name)
+
         if not pairs:
             raise MissingGridError(
                 f"No coherent VDatum coverage packages found for '{datum_name}'."
@@ -817,24 +838,33 @@ class GridFetcher:
         default_geoid = tidal_binding.default_model or "geoid:g2018"
         actual_geoid = requested_geoid_name or default_geoid
 
-        try:
-            geoid_grid, used_geoid = self.fetch_geoid(actual_geoid)
-        except MissingGridError:
-            return None, "Geoid Missing"
+        pairs = self._fetch_vdatum_coverage_paths(datum_name)
 
-        try:
-            hydro_shift, coverage_desc = self._build_vdatum_hydro_mosaic(
+        if not pairs:
+            logger.debug(
+                "No regional VDatum coverage for '%s'.",
                 datum_name,
-                geoid_grid,
-                canonical_frame,
             )
-        except MissingGridError as exc:
-            logger.error("Failed to build VDatum coverage mosaic: %s", exc)
-            return None, str(exc)
+            return None, "No VDatum Coverage"
+
+        geoid_grid, used_geoid = self.fetch_geoid(actual_geoid)
+        hydro_shift, coverage_desc = self._build_vdatum_hydro_mosaic(
+            datum_name,
+            geoid_grid,
+            canonical_frame,
+        )
 
         if coverage_desc:
             desc.append("VDatum[" + ", ".join(coverage_desc) + "]")
         desc.append(f"Geoid({used_geoid}->{canonical_frame})")
+
+        if not np.isfinite(hydro_shift).any():
+            logger.debug(
+                "VDatum coverage packages for '%s' contain no "
+                "valid regional shift cells.",
+                datum_name,
+            )
+            return None, "No Valid VDatum Coverage"
 
         # Coastal/global fallback operates on the normalized hydro surface, so
         # every VDatum generation now has identical semantics at this point.
@@ -884,10 +914,24 @@ class GridFetcher:
                         desc.append("Station RBF + Global MSS + Inland Decay")
 
             elif proxy_datum:
-                global_shift, _ = self.fetch_global_chain(
-                    proxy_datum,
-                    model="fes2014",
+                global_binding = OPERATION_BINDINGS.get(proxy_id)
+
+                if (
+                    global_binding is None
+                    or global_binding.provider_datum is None
+                    or global_binding.native_frame is None
+                ):
+                    raise MissingGridError(
+                        f"Invalid global proxy binding '{proxy_id}'."
+                    )
+
+                global_shift, global_desc = self.fetch_global_chain(
+                    global_binding.provider_datum,
+                    model=global_binding.provider,
                 )
+
+                global_frame = global_binding.native_frame
+
                 if (
                     global_shift is not None
                     and np.isfinite(global_shift).any()
