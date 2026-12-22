@@ -913,7 +913,7 @@ class GridFetcher:
                         )
                         desc.append("Station RBF + Global MSS + Inland Decay")
 
-            elif proxy_datum:
+            elif proxy_datum and proxy_id is not None:
                 global_binding = OPERATION_BINDINGS.get(proxy_id)
 
                 if (
