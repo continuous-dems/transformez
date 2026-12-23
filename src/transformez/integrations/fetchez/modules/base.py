@@ -23,6 +23,7 @@ from rasterio.transform import Affine
 
 from fetchez.modules.base import FetchModule
 from fetchez.core import DEFAULT_USER_AGENT, FetchCancelled, FetchError
+from fetchez.utils import atomic_output
 
 logger = logging.getLogger(__name__)
 
@@ -147,8 +148,6 @@ class TransformezModule(FetchModule):
                                 "compress": "deflate",
                             }
                         )
-
-                        from fetchez.utils import atomic_output
 
                         with atomic_output(dst_fn) as temporary:
                             with rasterio.open(temporary, "w", **profile) as dst:
