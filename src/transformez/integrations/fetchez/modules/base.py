@@ -49,6 +49,20 @@ class TransformezModule(FetchModule):
     from remote HTTP NetCDF or GeoTIFF files using GDAL /vsicurl/.
     """
 
+    @staticmethod
+    def _validate_subset(path: Path) -> bool:
+        try:
+            with rasterio.open(path) as src:
+                return (
+                    src.count > 0
+                    and src.width > 0
+                    and src.height > 0
+                    and src.crs is not None
+                    and not src.transform.is_identity
+                )
+        except (OSError, rasterio.errors.RasterioError):
+            return False
+
     def fetch_entry(
         self,
         entry: Any,
@@ -60,9 +74,15 @@ class TransformezModule(FetchModule):
 
         dst_fn = Path(entry["dst_fn"])
 
-        if dst_fn.exists() and dst_fn.stat().st_size > 0:
-            logger.debug(f"[{self.name}] Subset already cached: {dst_fn.name}")
-            return 0
+        if not self.overwrite and dst_fn.is_file():
+            if self._validate_subset(dst_fn):
+                logger.debug(
+                    "[%s] Reusing cached subset: %s",
+                    self.name,
+                    dst_fn.name,
+                )
+                entry["status"] = 0
+                return 0
 
         dst_fn.parent.mkdir(parents=True, exist_ok=True)
 
