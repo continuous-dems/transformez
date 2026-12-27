@@ -106,11 +106,18 @@ class GridFetcher:
             outdir=str(self.cache_dir),
             threads=2,
             ignore_failures=False,
+            return_result=False,
             **kwargs,
         )
 
         valid: List[Path] = []
         for name in files:
+            if not isinstance(name, str):
+                raise TypeError(
+                    f"Expected a file path from Fetchez for "
+                    f"'{module_name}', got {type(name).__name__}."
+                )
+
             fn = Path(name)
             if not fn.exists():
                 continue
@@ -211,6 +218,7 @@ class GridFetcher:
             fetch_kwargs = {"datatype": name, "query": name} if name is not None else {}
             files = self.fetch_grid(
                 provider,
+                extract_names=None,
                 **fetch_kwargs,
                 # datatype=name,
                 # query=name,
@@ -952,7 +960,7 @@ class GridFetcher:
                     and np.isfinite(global_shift).any()
                     and proxy_id is not None
                 ):
-                    global_binding = OPERATION_BINDINGS.get(proxy_id)
+                    # global_binding = OPERATION_BINDINGS.get(proxy_id)
                     # global_frame = (
                     #     global_binding.native_frame
                     #     if global_binding and global_binding.native_frame
