@@ -188,3 +188,25 @@ def test_get_grid_supports_bundle_without_model(monkeypatch, tmp_path):
         fetcher.nx,
         fetcher.ny,
     )
+
+
+def test_fetch_grid_rejects_unexpected_api_result(monkeypatch, tmp_path):
+    fetcher = GridFetcher(
+        region=Region(-117.5, -117.25, 28.5, 28.75),
+        nx=2,
+        ny=2,
+        cache_dir=tmp_path,
+        htdp_tool=MagicMock(),
+    )
+
+    monkeypatch.setattr(
+        fetchez.api,
+        "get",
+        lambda **kwargs: [object()],
+    )
+
+    with pytest.raises(
+        TypeError,
+        match="Expected a file path from Fetchez",
+    ):
+        fetcher.fetch_grid("dtu-subset")
