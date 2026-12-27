@@ -62,7 +62,7 @@ def test_fetch_grid_extracts_zip_with_p_f_extract(monkeypatch, tmp_path):
     monkeypatch.setattr(
         fetchez.api,
         "get",
-        lambda **kwargs: [archive],
+        lambda **kwargs: [str(archive)],
     )
 
     seen = {}

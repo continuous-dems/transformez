@@ -101,11 +101,20 @@ def global_fetcher(tmp_path, monkeypatch):
         cache_dir=tmp_path,
         htdp_tool=Mock(),
     )
+
+    def get_grid(provider, name=None):
+        values = {
+            ("dtu-subset", None): 20,
+            ("seanoe", "lat"): -2,
+        }
+        return grid(values[(provider, name)])
+
     monkeypatch.setattr(
         obj,
         "_get_grid",
-        Mock(side_effect=lambda provider, name: grid(20 if name == "mss25" else -2)),
+        Mock(side_effect=get_grid),
     )
+
     return obj
 
 
@@ -116,18 +125,34 @@ def test_global_chain_signs(global_fetcher, datum, expected):
 
 
 @pytest.mark.parametrize(
-    "datum,missing", [("mss", "mss25"), ("lat", "lat"), ("hat", "lat")]
+    "datum,missing",
+    [
+        ("mss", ("dtu-subset", None)),
+        ("lat", ("dtu-subset", None)),
+        ("hat", ("dtu-subset", None)),
+        ("lat", ("seanoe", "lat")),
+        ("hat", ("seanoe", "lat")),
+    ],
 )
 @pytest.mark.parametrize("failure", ["exception", "nan"])
 def test_required_global_model_failure(global_fetcher, datum, missing, failure):
-    def get_grid(provider, name):
-        if name == missing:
+    def get_grid(provider, name=None):
+        resource = (provider, name)
+
+        if resource == missing:
             if failure == "exception":
                 raise MissingGridError("model unavailable")
+
             return grid(np.nan)
-        return grid(20)
+
+        values = {
+            ("dtu-subset", None): 20,
+            ("seanoe", "lat"): -2,
+        }
+        return grid(values[resource])
 
     global_fetcher._get_grid.side_effect = get_grid
+
     with pytest.raises(MissingGridError):
         global_fetcher.fetch_global_chain(datum)
 
@@ -167,10 +192,21 @@ def test_incomplete_package_is_not_no_coverage(tmp_path, monkeypatch):
 def test_disjoint_global_components_fail(global_fetcher):
     mss = grid(np.nan)
     lat = grid(np.nan)
+
     mss[0, 0] = 20
     lat[1, 0] = -2
-    global_fetcher._get_grid.side_effect = lambda provider, name: (
-        mss if name == "mss25" else lat
-    )
-    with pytest.raises(MissingGridError):
+
+    resources = {
+        ("dtu-subset", None): mss,
+        ("seanoe", "lat"): lat,
+    }
+
+    global_fetcher._get_grid.side_effect = lambda provider, name=None: resources[
+        (provider, name)
+    ]
+
+    with pytest.raises(
+        MissingGridError,
+        match="contains no valid shift cells",
+    ):
         global_fetcher.fetch_global_chain("lat")
