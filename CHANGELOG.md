@@ -8,10 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+
+* Migrate DTU25 Mean Sea Surface acquisition to Fetchez's `dtu-subset` bundle, using h5py and HTTP byte-range requests for efficient remote spatial subsetting.
+* Extend the reference grid fetcher to support Fetchez bundles alongside existing data modules.
+* Reuse discovered VDatum coverage pairs during mosaic construction, eliminating redundant acquisition calls.
+* Simplify global proxy native frame selection using registered operation bindings.
+* Increase the minimum Fetchez dependency to `0.14.3` and add h5py as a runtime dependency.
 * Bump minimum fetchez version for `dtu-subset`.
 * Use standard `dtu-subset` fetchez bundle for DTU fetching.
 * Removed fetchez integration 'dtu' module.
 * Update fetchez integration modules.base to use current error handling and atomic outputs.
+
+### Fixed
+
+* Remove the dependency on GDAL's Linux-specific remote NetCDF functionality for DTU25 acquisition, addressing reported failures in global tidal transformations on Windows.
+* Improve global model acquisition reliability through Fetchez's validated subset caching, retry handling and atomic output.
 
 ## [1.0.2] - 2026-12-22
 ### Added
