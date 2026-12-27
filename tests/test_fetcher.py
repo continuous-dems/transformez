@@ -147,3 +147,44 @@ def test_fetch_vdatum_model_grid_uses_safe_extraction(
             {"outdir": tmp_path, "members": ["CONUSPAC.gtx"]},
         )
     ]
+
+
+def test_get_grid_supports_bundle_without_model(monkeypatch, tmp_path):
+    fetcher = GridFetcher(
+        region=Region(178.25, 178.65, -18.30, -17.95),
+        nx=2,
+        ny=2,
+        cache_dir=tmp_path,
+        htdp_tool=MagicMock(),
+    )
+
+    path = tmp_path / "dtu25_mss.tif"
+    path.touch()
+
+    expected = np.full((2, 2), 20.0, dtype=np.float32)
+
+    fetch = MagicMock(return_value=[str(path)])
+    interpolate = MagicMock(return_value=expected)
+
+    monkeypatch.setattr(fetchez.api, "get", fetch)
+    monkeypatch.setattr(GridEngine, "load_and_interpolate", interpolate)
+
+    result = fetcher._get_grid("dtu-subset")
+
+    np.testing.assert_array_equal(result, expected)
+
+    fetch.assert_called_once_with(
+        module="dtu-subset",
+        region=fetcher.region,
+        outdir=str(tmp_path),
+        threads=2,
+        ignore_failures=False,
+        return_result=False,
+    )
+
+    interpolate.assert_called_once_with(
+        [path],
+        fetcher.region,
+        fetcher.nx,
+        fetcher.ny,
+    )
