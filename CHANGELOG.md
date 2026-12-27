@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* Fixed HTDP failures when temporary directory paths exceed HTDP's internal filename length limitation by executing HTDP in an isolated workspace using relative filenames.
+* Prevented failed HTDP reference frame transformations from silently returning zero corrections.
+* Added strict validation of HTDP output grids, including incomplete, duplicate, and non-finite transformation results.
+* Improved HTDP subprocess diagnostics and propagation of execution errors through the reference transformation engine.
+* Added regression tests for HTDP workspace handling, output validation, and transformation failure propagation.
 * Remove the dependency on GDAL's Linux-specific remote NetCDF functionality for DTU25 acquisition, addressing reported failures in global tidal transformations on Windows.
 * Improve global model acquisition reliability through Fetchez's validated subset caching, retry handling and atomic output.
 

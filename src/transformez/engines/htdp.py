@@ -38,6 +38,10 @@ class HTDPInstallError(RuntimeError):
     pass
 
 
+class HTDPExecutionError(RuntimeError):
+    """Raised when HTDP cannot produce a valid transformation."""
+
+
 def htdp_install_dir(scope: InstallScope = "user") -> Path:
     if scope == "project":
         return project_htdp_dir()
@@ -68,10 +72,10 @@ def resolve_htdp_path(version: str = "3.6.0") -> Path | None:
 
     for candidate in candidates:
         if candidate.exists():
-            return candidate
+            return candidate.resolve()
 
     system = shutil.which(f"htdp{suffix}")
-    return Path(system) if system else None
+    return Path(system).resolve() if system else None
 
 
 def _htdp_release_tag(version: str) -> str:
@@ -95,8 +99,18 @@ class HTDP:
     ):
         self.version = version
         self.verbose = verbose
-        self.htdp_bin = htdp_bin or resolve_htdp_path(self.version)
-        self.has_htdp: bool = self.htdp_bin is not None
+
+        self.htdp_bin: Path | None
+
+        if htdp_bin:
+            executable = shutil.which(htdp_bin)
+            self.htdp_bin = (
+                Path(executable).resolve() if executable is not None else None
+            )
+        else:
+            self.htdp_bin = resolve_htdp_path(self.version)
+
+        self.has_htdp = self.htdp_bin is not None
 
         if not self.has_htdp:
             logger.debug(
@@ -140,11 +154,11 @@ class HTDP:
             epsg_out: Target EPSG code. Depreciated.
 
         Returns:
-            2D shift grid (ny, nx). Zeros if HTDP unavailable.
+            2D shift grid (ny, nx).
         """
 
         if not self.has_htdp:
-            raise RuntimeError(
+            raise HTDPExecutionError(
                 "HTDP is required for this transformation. "
                 "Run 'transformez htdp install'."
             )
@@ -163,9 +177,10 @@ class HTDP:
                 if epsg_out is None:
                     raise ValueError("frame_id_out or epsg_out is required.")
                 frame_id_out = self._htdp_id_from_epsg(epsg_out)
-        except ValueError as e:
-            logger.error(e)
-            return np.zeros((ny, nx))
+        except ValueError as exc:
+            raise HTDPExecutionError(
+                f"Unable to resolve HTDP reference frames: {exc}"
+            ) from exc
 
         # Create Temporary Workspace
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -200,12 +215,14 @@ class HTDP:
 
             # Run HTDP
             if not self.run_cmd(ctl_fn):
-                raise RuntimeError("HTDP execution failed.")
+                raise HTDPExecutionError("HTDP execution failed.")
 
-            # Parse Output & Build Grid
-            if not out_fn.exists():
-                logger.error("HTDP produced no output.")
-                return np.zeros((ny, nx))
+            if not out_fn.is_file():
+                raise HTDPExecutionError(
+                    "HTDP produced no output for frame transformation "
+                    f"{frame_id_in}@{epoch_in} -> "
+                    f"{frame_id_out}@{epoch_out}."
+                )
 
             coarse_grid = self._read_grid(out_fn, (coarse_ny, coarse_nx))
 
@@ -231,10 +248,10 @@ class HTDP:
             2D numpy array of height values.
         """
 
-        # grid = np.zeros(shape)
-        parsed = 0
         outside = 0
         grid = np.full(shape, np.nan, dtype=np.float32)
+        seen = np.zeros(shape, dtype=bool)
+
         with filename.open("r") as f:
             for line in f:
                 if "PNT_" not in line:
@@ -259,15 +276,25 @@ class HTDP:
                     x, y = int(x_str), int(y_str)
 
                     if 0 <= y < shape[0] and 0 <= x < shape[1]:
+                        if seen[y, x]:
+                            raise HTDPExecutionError(
+                                f"Duplicate HTDP output point: PNT_{x}_{y}"
+                            )
+
                         grid[y, x] = height
-                        parsed += 1
+                        seen[y, x] = True
 
                 except (ValueError, IndexError, StopIteration):
                     continue
-        if parsed == 0:
-            raise RuntimeError(
-                f"HTDP produced no transformed points; "
-                f"{outside} points were outside the modeled region."
+
+        expected = grid.size
+        valid = int(np.count_nonzero(np.isfinite(grid)))
+
+        if valid != expected:
+            raise HTDPExecutionError(
+                f"HTDP produced an incomplete transformation grid: "
+                f"{valid}/{expected} valid points, "
+                f"{outside} points outside the modeled region."
             )
         return grid
 
@@ -308,7 +335,7 @@ class HTDP:
 
         content = (
             f"4\n"
-            f"{out_fn}\n"
+            f"{out_fn.name}\n"
             f"{frame_id_in}\n"
             f"{frame_id_out}\n"
             f"2\n"
@@ -316,7 +343,7 @@ class HTDP:
             f"2\n"
             f"{epoch_out}\n"
             f"3\n"
-            f"{in_fn}\n"
+            f"{in_fn.name}\n"
             f"0\n"
             f"0\n"
         )
@@ -338,18 +365,28 @@ class HTDP:
                 )
             else:
                 with control_fn.open("r") as stdin:
-                    subprocess.run(
+                    result = subprocess.run(
                         [self.htdp_bin],
+                        cwd=control_fn.parent,
                         stdin=stdin,
                         check=True,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.PIPE,
+                        capture_output=True,
+                        text=True,
+                        errors="replace",
                     )
+
+                    logger.debug("HTDP stdout:\n%s", result.stdout)
+                    if result.stderr:
+                        logger.debug("HTDP stderr:\n%s", result.stderr)
 
             return True
 
-        except subprocess.CalledProcessError as e:
-            logger.error(f"HTDP runtime error: {e.stderr.decode() if e.stderr else e}")
+        except subprocess.CalledProcessError as exc:
+            logger.error(
+                "HTDP exited with status %s: %s",
+                exc.returncode,
+                exc.stderr or exc.stdout or str(exc),
+            )
             return False
         except Exception as e:
             logger.error(f"HTDP runtime error: {e}")
