@@ -3,7 +3,7 @@
 
 """
 transformez.modules.base
-~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 Base FetchezModule for use in transformez for subsetting rasters using vsicurl
 
@@ -12,16 +12,18 @@ Base FetchezModule for use in transformez for subsetting rasters using vsicurl
 """
 
 import os
-import tempfile
 import logging
 from typing import Any
 from contextlib import contextmanager
 from pathlib import Path
+
 import rasterio
 from rasterio.windows import from_bounds
 from rasterio.transform import Affine
+
 from fetchez.modules.base import FetchModule
-from fetchez.core import DEFAULT_USER_AGENT
+from fetchez.core import DEFAULT_USER_AGENT, FetchCancelled, FetchError
+from fetchez.utils import atomic_output
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,20 @@ class TransformezModule(FetchModule):
     from remote HTTP NetCDF or GeoTIFF files using GDAL /vsicurl/.
     """
 
+    @staticmethod
+    def _validate_subset(path: Path) -> bool:
+        try:
+            with rasterio.open(path) as src:
+                return (
+                    src.count > 0
+                    and src.width > 0
+                    and src.height > 0
+                    and src.crs is not None
+                    and not src.transform.is_identity
+                )
+        except (OSError, rasterio.errors.RasterioError):
+            return False
+
     def fetch_entry(
         self,
         entry: Any,
@@ -58,9 +74,15 @@ class TransformezModule(FetchModule):
 
         dst_fn = Path(entry["dst_fn"])
 
-        if dst_fn.exists() and dst_fn.stat().st_size > 0:
-            logger.debug(f"[{self.name}] Subset already cached: {dst_fn.name}")
-            return 0
+        if not self.overwrite and dst_fn.is_file():
+            if self._validate_subset(dst_fn):
+                logger.debug(
+                    "[%s] Reusing cached subset: %s",
+                    self.name,
+                    dst_fn.name,
+                )
+                entry["status"] = 0
+                return 0
 
         dst_fn.parent.mkdir(parents=True, exist_ok=True)
 
@@ -147,27 +169,24 @@ class TransformezModule(FetchModule):
                             }
                         )
 
-                        # Write next to dst_fn, then move it into place, so a
-                        # concurrent reader never sees a partial subset.
-                        fd, tmp_name = tempfile.mkstemp(
-                            dir=Path(dst_fn).parent,
-                            prefix=f".{Path(dst_fn).name}.",
-                            suffix=".tmp.tif",
-                        )
-                        os.close(fd)
-                        try:
-                            with rasterio.open(tmp_name, "w", **profile) as dst:
+                        with atomic_output(dst_fn) as temporary:
+                            with rasterio.open(temporary, "w", **profile) as dst:
                                 dst.write(data_chunk, 1)
-                            Path(tmp_name).replace(dst_fn)
-                        except BaseException:
-                            Path(tmp_name).unlink(missing_ok=True)
-                            raise
+
+                        if self.context is not None and self.context.cancelled:
+                            raise FetchCancelled("Subset acquisition cancelled")
 
             logger.info(
                 f"[{self.name}] Successfully cached remote subset to {dst_fn.name}"
             )
+            entry["status"] = 0
             return 0
 
-        except Exception as e:
-            logger.error(f"[{self.name}] Remote subset failed: {e}")
-            return -1
+        except FetchCancelled:
+            raise
+
+        except FetchError:
+            raise
+
+        except Exception as exc:
+            raise FetchError(f"[{self.name}] Remote subset failed: {exc}") from exc
