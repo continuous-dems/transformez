@@ -105,7 +105,6 @@ class GridFetcher:
             region=self.region,
             outdir=str(self.cache_dir),
             threads=2,
-            check_size=True,
             ignore_failures=False,
             **kwargs,
         )
@@ -178,47 +177,60 @@ class GridFetcher:
     def _get_grid(
         self,
         provider: str,
-        name: str,
+        name: str | None = None,
         max_retries: int = 3,
     ) -> np.ndarray:
         """Fetch and load a grid with cache invalidation and corruption recovery."""
-        if not name:
-            raise MissingGridError("A valid grid name must be provided to the fetcher.")
+
+        # if not name:
+        #     raise MissingGridError("A valid grid name must be provided to the fetcher.")
         if not provider:
             provider = "proj"
 
-        name = name.split(":")[-1] if ":" in name else name
-        name = name.casefold()
+        if name is not None:
+            name = name.split(":")[-1] if ":" in name else name
+            name = name.casefold()
 
         for attempt in range(max_retries):
-            if provider == "vdatum" and name.startswith("xgeoid"):
+            if provider == "vdatum" and name is not None and name.startswith("xgeoid"):
                 try:
                     return self._fetch_vdatum_model_grid(name)
+                # if provider == "vdatum" and name.startswith("xgeoid"):
+                #     try:
+                #         if name is None:
+                #             raise ValueError("A valid grid name must be provided to the fetcher.")
+                #         return self._fetch_vdatum_model_grid(name)
                 except GridCorruptionError as exc:
                     self._invalidate_grid(exc.source_path)
                     if attempt == max_retries - 1:
                         raise MissingGridError(
-                            f"Grid '{name}' is persistently corrupted."
+                            f"Grid '{provider}:{name}' is persistently corrupted."
                         ) from None
                     continue
 
+            fetch_kwargs = {"datatype": name, "query": name} if name is not None else {}
             files = self.fetch_grid(
                 provider,
-                datatype=name,
-                query=name,
+                **fetch_kwargs,
+                # datatype=name,
+                # query=name,
             )
 
             if not files:
                 if attempt < max_retries - 1:
-                    logger.debug("Grid '%s' not found. Retrying...", name)
+                    logger.debug("Grid '%s:%s' not found. Retrying...", provider, name)
                     continue
                 raise MissingGridError(
-                    f"Required shift grid '{name}' is missing or unavailable."
+                    f"Required shift grid '{provider}:{name}' is missing or unavailable."
                 )
 
             try:
                 if provider in ("seanoe", "fes"):
-                    var_name = "lat_elevation" if "lat" in name else "msl_elevation"
+                    if name is None:
+                        var_name = "msl_elevation"
+                    else:
+                        var_name = "lat_elevation" if "lat" in name else "msl_elevation"
+
                     nc_path = f"netcdf:{files[0]}:{var_name}"
                     return GridEngine.load_and_interpolate(
                         [nc_path],
@@ -236,19 +248,20 @@ class GridFetcher:
 
             except GridCorruptionError as exc:
                 logger.warning(
-                    "Grid '%s' could not be read; invalidating cached "
+                    "Grid '%s:%s' could not be read; invalidating cached "
                     "resource and retrying.",
+                    provider,
                     name,
                 )
                 self._invalidate_grid(exc.source_path)
 
                 if attempt == max_retries - 1:
                     raise MissingGridError(
-                        f"Grid '{name}' is persistently corrupted."
+                        f"Grid '{provider}:{name}' is persistently corrupted."
                     ) from None
 
         raise MissingGridError(
-            f"Failed to fetch grid '{name}' due to an unknown error."
+            f"Failed to fetch grid '{provider}:{name}' due to an unknown error."
         )
 
     def fetch_geoid(self, target_geoid: str) -> Tuple[np.ndarray, str]:
@@ -392,7 +405,8 @@ class GridFetcher:
         if datum_name not in {"mss", "lat", "hat"}:
             raise MissingGridError(f"Unsupported global reference '{datum_name}'.")
 
-        mss_grid = self._get_grid("transformez.dtu", "mss25")
+        # mss_grid = self._get_grid("transformez.dtu", "mss25")
+        mss_grid = self._get_grid("dtu-subset")
 
         if not np.isfinite(mss_grid).any():
             raise MissingGridError("DTU25 MSS contains no valid regional coverage.")
@@ -852,6 +866,7 @@ class GridFetcher:
             datum_name,
             geoid_grid,
             canonical_frame,
+            pairs=pairs,
         )
 
         if coverage_desc:
@@ -938,11 +953,11 @@ class GridFetcher:
                     and proxy_id is not None
                 ):
                     global_binding = OPERATION_BINDINGS.get(proxy_id)
-                    global_frame = (
-                        global_binding.native_frame
-                        if global_binding and global_binding.native_frame
-                        else "EPSG:7662"
-                    )
+                    # global_frame = (
+                    #     global_binding.native_frame
+                    #     if global_binding and global_binding.native_frame
+                    #     else "EPSG:7662"
+                    # )
                     frame_shift = self._frame_shift_to_target(
                         global_frame,
                         canonical_frame,

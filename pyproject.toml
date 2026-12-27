@@ -28,9 +28,10 @@ dependencies = [
     'numpy>=1.26.0',
     'pyproj>3.6.1',
     'rasterio>1.4.0',
-    'fetchez>=0.11.0',
+    'fetchez>=0.14.3',
     'scipy>=1.11.2',
     'click>=8.1.7',
+    "h5py>=3.11.0",
 ]
 
 keywords = ["Geospatial"]
