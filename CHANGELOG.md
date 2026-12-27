@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+* Add configurable missing-coverage policies (`nan`, `raise` and `preserve`) to `PointTransformer`, defaulting to NaN elevations for points without valid vertical corrections.
+* Add regression tests for raster sampling, missing transformation coverage, and point transformation policies.
+
 ### Changed
 
 * Migrate DTU25 Mean Sea Surface acquisition to Fetchez's `dtu-subset` bundle, using h5py and HTTP byte-range requests for efficient remote spatial subsetting.
@@ -20,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Update fetchez integration modules.base to use current error handling and atomic outputs.
 
 ### Fixed
-
+* Prevent point transformations from silently applying zero vertical corrections when transformation coverage is unavailable.
+* Improve raster sampling to respect nodata metadata, validity masks, and non-finite raster values, including integer rasters.
+* Safely handle non-finite and out-of-bounds query coordinates.
 * Remove the dependency on GDAL's Linux-specific remote NetCDF functionality for DTU25 acquisition, addressing reported failures in global tidal transformations on Windows.
 * Improve global model acquisition reliability through Fetchez's validated subset caching, retry handling and atomic output.
 
