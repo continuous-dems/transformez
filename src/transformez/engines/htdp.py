@@ -100,6 +100,10 @@ class HTDP:
         self.version = version
         self.verbose = verbose
 
+        self._last_stdout = ""
+        self._last_stderr = ""
+        self._last_error: str | None = None
+
         self.htdp_bin: Path | None
 
         if htdp_bin:
@@ -117,6 +121,35 @@ class HTDP:
                 f"HTDP {self.version} is not installed or not in PATH. "
                 f"Run 'transformez htdp install --version {self.version}'"
             )
+
+    def _execution_error(
+        self,
+        message: str,
+        *,
+        max_lines: int = 10,
+        max_chars: int = 2000,
+    ) -> HTDPExecutionError:
+        """Construct an execution error with recent HTDP diagnostics."""
+
+        details = [message]
+
+        if self._last_error:
+            details.append(self._last_error)
+
+        for label, output in (
+            ("stdout", self._last_stdout),
+            ("stderr", self._last_stderr),
+        ):
+            if not output.strip():
+                continue
+
+            lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+
+            tail = "\n".join(lines[-max_lines:])[-max_chars:]
+
+            details.append(f"HTDP {label} (tail):\n{tail}")
+
+        return HTDPExecutionError("\n".join(details))
 
     def _htdp_id_from_epsg(self, epsg: int) -> int:
         """Look up HTDP numeric IDs (e.g., NAD83=1, WGS84=10)"""
@@ -215,16 +248,26 @@ class HTDP:
 
             # Run HTDP
             if not self.run_cmd(ctl_fn):
-                raise HTDPExecutionError("HTDP execution failed.")
+                raise self._execution_error(
+                    "HTDP execution failed for frame transformation "
+                    f"{frame_id_in}@{epoch_in} -> "
+                    f"{frame_id_out}@{epoch_out}."
+                )
 
             if not out_fn.is_file():
-                raise HTDPExecutionError(
+                raise self._execution_error(
                     "HTDP produced no output for frame transformation "
                     f"{frame_id_in}@{epoch_in} -> "
                     f"{frame_id_out}@{epoch_out}."
                 )
 
-            coarse_grid = self._read_grid(out_fn, (coarse_ny, coarse_nx))
+            try:
+                coarse_grid = self._read_grid(
+                    out_fn,
+                    (coarse_ny, coarse_nx),
+                )
+            except HTDPExecutionError as exc:
+                raise self._execution_error(str(exc)) from exc
 
             # If we downsampled, stretch the grid back to the requested size
             if coarse_nx != nx or coarse_ny != ny:
@@ -351,9 +394,26 @@ class HTDP:
         with control_fn.open("w") as f:
             f.write(content)
 
-    def run_cmd(self, control_fn: Path | None = None) -> bool:
+    def run_cmd(self, control_fn: str | Path | None = None) -> bool:
+        """Run HTDP interactively or using a batch control file.
+
+        Returns:
+            True if HTDP completed successfully, False otherwise.
+
+        Notes:
+            Batch execution captures stdout and stderr for diagnostics.
+            Interactive execution retains direct terminal access.
+        """
+
+        # Reset diagnostics so failures cannot report output from
+        # a previous invocation.
+        self._last_stdout = ""
+        self._last_stderr = ""
+        self._last_error = None
+
         if not self.htdp_bin:
-            logger.error("No HTDP binary available.")
+            self._last_error = "No HTDP binary available."
+            logger.error(self._last_error)
             return False
 
         try:
@@ -364,6 +424,8 @@ class HTDP:
                     check=True,
                 )
             else:
+                control_fn = Path(control_fn).resolve()
+
                 with control_fn.open("r") as stdin:
                     result = subprocess.run(
                         [self.htdp_bin],
@@ -375,21 +437,53 @@ class HTDP:
                         errors="replace",
                     )
 
-                    logger.debug("HTDP stdout:\n%s", result.stdout)
-                    if result.stderr:
-                        logger.debug("HTDP stderr:\n%s", result.stderr)
+                    self._last_stdout = result.stdout or ""
+                    self._last_stderr = result.stderr or ""
+
+                    logger.debug(
+                        "HTDP stdout:\n%s",
+                        self._last_stdout,
+                    )
+
+                    if self._last_stderr:
+                        logger.debug(
+                            "HTDP stderr:\n%s",
+                            self._last_stderr,
+                        )
+
+                    # HTDP can report abnormal termination while
+                    # returning a successful process exit status.
+                    output = self._last_stdout + "\n" + self._last_stderr
+
+                    if "ABNORMAL TERMINATION" in output.upper():
+                        self._last_error = (
+                            "HTDP reported abnormal termination "
+                            f"(exit status {result.returncode})."
+                        )
+
+                        logger.error(
+                            "%s",
+                            self._execution_error("HTDP execution failed."),
+                        )
+
+                        return False
 
             return True
 
         except subprocess.CalledProcessError as exc:
+            self._last_stdout = exc.stdout or ""
+            self._last_stderr = exc.stderr or ""
+            self._last_error = f"HTDP exited with status {exc.returncode}."
+
             logger.error(
-                "HTDP exited with status %s: %s",
-                exc.returncode,
-                exc.stderr or exc.stdout or str(exc),
+                "%s",
+                self._execution_error("HTDP execution failed."),
             )
             return False
-        except Exception as e:
-            logger.error(f"HTDP runtime error: {e}")
+
+        except OSError as exc:
+            self._last_error = f"HTDP runtime error: {exc}"
+            logger.error(self._last_error)
             return False
 
 

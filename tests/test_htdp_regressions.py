@@ -62,7 +62,7 @@ def test_explicit_executable_resolution(monkeypatch, tmp_path, explicit):
 @pytest.mark.parametrize("height", [0.0, 0.7])
 @pytest.mark.parametrize("dimensions", [(3, 2), (73, 61)])
 def test_long_workspace(engine, monkeypatch, tmp_path, grid_args, height, dimensions):
-    root = tmp_path / ("long_directory_" * 7)
+    root = (tmp_path / ("long_directory_" * 7)).resolve()
     root.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(root))
     original_cwd = Path.cwd()
@@ -72,7 +72,7 @@ def test_long_workspace(engine, monkeypatch, tmp_path, grid_args, height, dimens
     def fake_run(args, **kwargs):
         cwd = Path(kwargs["cwd"])
         workspaces.append(cwd)
-        assert cwd.parent == root
+        assert cwd.parent.resolve() == root
         assert Path(args[0]).is_absolute()
         assert kwargs["check"] is True
         control = kwargs["stdin"].read().splitlines()
@@ -124,17 +124,6 @@ def test_missing_output_raises(engine, monkeypatch, grid_args):
     monkeypatch.setattr(engine, "run_cmd", Mock(return_value=True))
     with pytest.raises(HTDPExecutionError, match="produced no output"):
         engine.run_grid(**grid_args)
-
-
-@pytest.mark.parametrize("stderr, stdout", [("HTDP failed", ""), ("", "HTDP failed")])
-def test_subprocess_failure(engine, monkeypatch, grid_args, caplog, stderr, stdout):
-    def fail(args, **kwargs):
-        raise subprocess.CalledProcessError(1, args, output=stdout, stderr=stderr)
-
-    monkeypatch.setattr(htdp_module.subprocess, "run", fail)
-    with pytest.raises(HTDPExecutionError, match="execution failed"):
-        engine.run_grid(**grid_args)
-    assert "HTDP failed" in caplog.text
 
 
 ROWS = [
@@ -190,3 +179,244 @@ def test_duplicate_complete_output_raises(engine, tmp_path):
     output.write_text("".join(ROWS + [ROWS[0]]))
     with pytest.raises(HTDPExecutionError, match="[Dd]uplicate"):
         engine._read_grid(output, (2, 2))
+
+
+@pytest.mark.parametrize(
+    "stderr, stdout",
+    [
+        ("HTDP failed", ""),
+        ("", "HTDP failed"),
+    ],
+)
+def test_subprocess_failure(
+    engine,
+    monkeypatch,
+    grid_args,
+    caplog,
+    stderr,
+    stdout,
+):
+    def fail(args, **kwargs):
+        raise subprocess.CalledProcessError(
+            1,
+            args,
+            output=stdout,
+            stderr=stderr,
+        )
+
+    monkeypatch.setattr(htdp_module.subprocess, "run", fail)
+
+    with pytest.raises(
+        HTDPExecutionError,
+        match="execution failed",
+    ) as caught:
+        engine.run_grid(**grid_args)
+
+    assert "HTDP failed" in str(caught.value)
+    assert "HTDP failed" in caplog.text
+    assert "status 1" in str(caught.value)
+
+
+def test_run_cmd_preserves_unexpected_exception(
+    engine,
+    monkeypatch,
+    tmp_path,
+):
+    control = tmp_path / "htdp.inp"
+    control.write_text("test control input\n")
+
+    error = RuntimeError("Unexpected internal failure")
+
+    monkeypatch.setattr(
+        htdp_module.subprocess,
+        "run",
+        Mock(side_effect=error),
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        engine.run_cmd(control)
+
+    assert caught.value is error
+
+
+@pytest.mark.parametrize("path_kind", ["path", "string", "relative-string"])
+def test_run_cmd_success(engine, monkeypatch, tmp_path, path_kind):
+    control = tmp_path / "htdp.inp"
+    control.write_text("control input\n")
+    monkeypatch.chdir(tmp_path.parent)
+    argument = {
+        "path": control,
+        "string": str(control),
+        "relative-string": str(control.relative_to(tmp_path.parent)),
+    }[path_kind]
+
+    def run(args, **kwargs):
+        assert Path(args[0]).is_absolute()
+        assert kwargs["cwd"] == tmp_path.resolve()
+        assert kwargs["stdin"].read() == "control input\n"
+        assert kwargs["capture_output"] is True
+        assert kwargs["text"] is True
+        assert kwargs["check"] is True
+        return subprocess.CompletedProcess(args, 0, "Normal completion", "")
+
+    mock = Mock(side_effect=run)
+    monkeypatch.setattr(htdp_module.subprocess, "run", mock)
+    assert engine.run_cmd(argument) is True
+    mock.assert_called_once()
+    assert Path.cwd() == tmp_path.parent
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("marker", ["ABNORMAL TERMINATION", "Abnormal termination"])
+def test_run_grid_abnormal_termination(engine, monkeypatch, grid_args, stream, marker):
+    def run(args, **kwargs):
+        # Even a complete output file must not override an explicit failure.
+        cwd = Path(kwargs["cwd"])
+        rows = (cwd / "htdp_in.txt").read_text().splitlines()
+        (cwd / "htdp_out.txt").write_text("\n".join(rows) + "\n")
+        output = {"stdout": "", "stderr": ""}
+        output[stream] = f"Invalid reference frame ID\n{marker}\n"
+        return subprocess.CompletedProcess(args, 0, **output)
+
+    monkeypatch.setattr(htdp_module.subprocess, "run", run)
+    with pytest.raises(HTDPExecutionError, match="execution failed") as caught:
+        engine.run_grid(**grid_args)
+    message = str(caught.value)
+    assert "exit status 0" in message
+    assert "Invalid reference frame ID" in message
+    assert marker in message
+    assert f"HTDP {stream} (tail):" in message
+
+
+@pytest.mark.parametrize("output_kind", ["missing", "incomplete", "duplicate"])
+def test_run_grid_output_failure_diagnostics(
+    engine, monkeypatch, grid_args, output_kind
+):
+    def run(args, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        if output_kind != "missing":
+            rows = (cwd / "htdp_in.txt").read_text().splitlines()
+            rows = rows[:1] if output_kind == "incomplete" else rows + rows[:1]
+            (cwd / "htdp_out.txt").write_text("\n".join(rows) + "\n")
+        return subprocess.CompletedProcess(
+            args, 0, "Diagnostic stdout", "Diagnostic stderr"
+        )
+
+    monkeypatch.setattr(htdp_module.subprocess, "run", run)
+    expected = {
+        "missing": "produced no output",
+        "incomplete": "incomplete transformation grid",
+        "duplicate": "Duplicate HTDP output point",
+    }
+    with pytest.raises(HTDPExecutionError, match=expected[output_kind]) as caught:
+        engine.run_grid(**grid_args)
+    assert "Diagnostic stdout" in str(caught.value)
+    assert "Diagnostic stderr" in str(caught.value)
+    if output_kind != "missing":
+        assert isinstance(caught.value.__cause__, HTDPExecutionError)
+
+
+def test_run_grid_diagnostic_tails_are_bounded(engine, monkeypatch, grid_args):
+    stdout = (
+        "OLD STDOUT\n"
+        + "\n".join(f"line {i}" for i in range(30))
+        + "\n"
+        + "x" * 5000
+        + "STDOUT END"
+    )
+    stderr = (
+        "OLD STDERR\n"
+        + "\n".join(f"warning {i}" for i in range(30))
+        + "\n"
+        + "y" * 5000
+        + "STDERR END"
+    )
+    monkeypatch.setattr(
+        htdp_module.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 0, stdout, stderr)),
+    )
+    with pytest.raises(HTDPExecutionError, match="produced no output") as caught:
+        engine.run_grid(**grid_args)
+    message = str(caught.value)
+    assert "OLD STDOUT" not in message
+    assert "OLD STDERR" not in message
+    assert "STDOUT END" in message
+    assert "STDERR END" in message
+    for label in ("stdout", "stderr"):
+        tail = message.split(f"HTDP {label} (tail):\n", 1)[1].split(
+            "\nHTDP stderr (tail):", 1
+        )[0]
+        assert len(tail) <= 2000
+        assert len(tail.splitlines()) <= 10
+
+
+def test_run_grid_diagnostic_line_limit(engine, monkeypatch, grid_args):
+    stdout = "\n".join(f"diagnostic {i:02d}" for i in range(30))
+    monkeypatch.setattr(
+        htdp_module.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 0, stdout, "")),
+    )
+    with pytest.raises(HTDPExecutionError) as caught:
+        engine.run_grid(**grid_args)
+    tail = str(caught.value).split("HTDP stdout (tail):\n", 1)[1]
+    assert tail.splitlines() == [f"diagnostic {i:02d}" for i in range(20, 30)]
+
+
+def test_run_grid_resets_diagnostics(engine, monkeypatch, grid_args):
+    run = Mock(
+        side_effect=[
+            subprocess.CompletedProcess(
+                [], 0, "OLD STDOUT\nABNORMAL TERMINATION", "OLD STDERR"
+            ),
+            subprocess.CompletedProcess([], 0, "NEW STDOUT", ""),
+            OSError("launch failed"),
+        ]
+    )
+    monkeypatch.setattr(htdp_module.subprocess, "run", run)
+    with pytest.raises(HTDPExecutionError, match="abnormal termination"):
+        engine.run_grid(**grid_args)
+    with pytest.raises(HTDPExecutionError, match="produced no output") as caught:
+        engine.run_grid(**grid_args)
+    assert "NEW STDOUT" in str(caught.value)
+    assert "OLD STDOUT" not in str(caught.value)
+    assert "OLD STDERR" not in str(caught.value)
+    assert "abnormal termination" not in str(caught.value).lower()
+    with pytest.raises(HTDPExecutionError, match="launch failed") as caught:
+        engine.run_grid(**grid_args)
+    assert "NEW STDOUT" not in str(caught.value)
+    assert "OLD STDERR" not in str(caught.value)
+
+
+def test_run_cmd_missing_binary_diagnostic(engine, monkeypatch):
+    engine.htdp_bin = None
+    run = Mock()
+    monkeypatch.setattr(htdp_module.subprocess, "run", run)
+    assert engine.run_cmd() is False
+    assert "No HTDP binary available" in str(
+        engine._execution_error("Execution failed")
+    )
+    run.assert_not_called()
+
+
+def test_run_cmd_missing_control_file(engine, monkeypatch, tmp_path):
+    run = Mock()
+    monkeypatch.setattr(htdp_module.subprocess, "run", run)
+    assert engine.run_cmd(str(tmp_path / "missing.inp")) is False
+    assert "missing.inp" in str(engine._execution_error("Execution failed"))
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_run_cmd_interactive(engine, monkeypatch, success):
+    run = Mock(return_value=subprocess.CompletedProcess([], 0))
+    if not success:
+        run.side_effect = subprocess.CalledProcessError(1, [engine.htdp_bin])
+    monkeypatch.setattr(htdp_module.subprocess, "run", run)
+    assert engine.run_cmd() is success
+    run.assert_called_once_with(
+        [engine.htdp_bin], stdin=htdp_module.sys.stdin, check=True
+    )
+    if not success:
+        assert "status 1" in str(engine._execution_error("Execution failed"))

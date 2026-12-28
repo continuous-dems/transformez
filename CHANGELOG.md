@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-
+* Detect HTDP-reported abnormal termination even when the executable returns a successful process exit status.
+* Include bounded HTDP stdout and stderr diagnostics in transformation execution errors, and accept string or Path control-file arguments.
 * Migrate DTU25 Mean Sea Surface acquisition to Fetchez's `dtu-subset` bundle, using h5py and HTTP byte-range requests for efficient remote spatial subsetting.
 * Extend the reference grid fetcher to support Fetchez bundles alongside existing data modules.
 * Reuse discovered VDatum coverage pairs during mosaic construction, eliminating redundant acquisition calls.
