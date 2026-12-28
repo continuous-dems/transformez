@@ -379,8 +379,8 @@ def install_htdp_binary(
         logger.info("Downloading HTDP %s from %s", clean_version, url)
         urllib.request.urlretrieve(url, zip_path)
 
-        _extracted = p_f_extract(zip_path, outdir=extract_dir)
-        roots = {Path(name).parts[0] for name in _extracted if Path(name).parts}
+        p_f_extract(zip_path, outdir=extract_dir)
+        roots = {path.name for path in extract_dir.iterdir() if path.is_dir()}
 
         if len(roots) != 1:
             raise HTDPInstallError(f"Unexpected HTDP archive layout: {sorted(roots)}")

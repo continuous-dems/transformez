@@ -10,7 +10,8 @@ transformez.cli.htdp
 """
 
 import click
-from typing import Optional, Any, Literal
+from pathlib import Path
+from typing import Optional, Literal
 
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
 
@@ -65,8 +66,13 @@ def install_htdp(
 
 
 @htdp_group.command("run", cls=FetchezMainCommand)
-@click.option("--control", help="input control file, if omitted, run interactively")
-def run_htdp(control: Optional[Any]) -> None:
+@click.option(
+    "--control",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="input control file, if omitted, run interactively",
+)
+def run_htdp(control: Optional[Path]) -> None:
     """Run the installed NGS HTDP executable."""
 
-    HTDP().run_cmd(control)
+    if not HTDP().run_cmd(control):
+        raise click.ClickException("HTDP did not run successfully.")
