@@ -28,7 +28,7 @@ def test_z_unit_scaling_and_math(monkeypatch):
 
     monkeypatch.setattr(
         "transformez.api.RasterQuery.__init__",
-        lambda self, path: None,
+        lambda self, path, default_nodata=0.0: None,
     )
 
     monkeypatch.setattr(
@@ -66,7 +66,7 @@ def test_scalar_vs_vector_return_types(monkeypatch):
 
     monkeypatch.setattr(
         "transformez.api.RasterQuery.__init__",
-        lambda self, path: None,
+        lambda self, path, default_nodata=0.0: None,
     )
 
     pt = PointTransformer(

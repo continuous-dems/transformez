@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+* Add configurable missing-coverage policies (`nan`, `raise` and `preserve`) to `PointTransformer`, defaulting to NaN elevations for points without valid vertical corrections.
+* Add regression tests for raster sampling, missing transformation coverage, and point transformation policies.
+
 ### Changed
 * Detect HTDP-reported abnormal termination even when the executable returns a successful process exit status.
 * Include bounded HTDP stdout and stderr diagnostics in transformation execution errors, and accept string or Path control-file arguments.
@@ -21,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Update fetchez integration modules.base to use current error handling and atomic outputs.
 
 ### Fixed
+* Prevent point transformations from silently applying zero vertical corrections when transformation coverage is unavailable.
+* Improve raster sampling to respect nodata metadata, validity masks, and non-finite raster values, including integer rasters.
+* Safely handle non-finite and out-of-bounds query coordinates.
 
 * Fixed HTDP failures when temporary directory paths exceed HTDP's internal filename length limitation by executing HTDP in an isolated workspace using relative filenames.
 * Prevented failed HTDP reference frame transformations from silently returning zero corrections.
