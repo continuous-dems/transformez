@@ -192,6 +192,9 @@ class TransformationExecutor:
 
             except NoCoverageError as exc:
                 operation = exc.operation
+                if operation is None:
+                    raise
+
                 reference_id = operation.reference.reference.id
                 fallback_id = operation.binding.global_proxy
 

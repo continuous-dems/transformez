@@ -402,6 +402,8 @@ class PointTransformer:
 
         self.horz_transformer = components.horizontal
 
+        self.grid_path: Path | None
+
         if components.vertical is not None:
             self.grid_path = components.vertical.write()
             self.raster_query = RasterQuery(self.grid_path)

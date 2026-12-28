@@ -152,3 +152,26 @@ def test_circular_proxy_terminates(engine, monkeypatch):
     with pytest.raises(NoCoverageError):
         engine.execute(plan("vdatum:msl", "epsg:3855"))
     assert engine.fetcher.fetch_vdatum_chain.call_count == 3
+
+
+# def test_operationless_coverage_error_does_not_trigger_fallback(
+#     executor,
+#     plan,
+#     monkeypatch,
+# ):
+#     error = NoCoverageError(
+#         message="No valid transformation coverage."
+#     )
+
+#     execute_plan = Mock(side_effect=error)
+#     replan = Mock()
+
+#     monkeypatch.setattr(executor, "_execute_plan", execute_plan)
+#     monkeypatch.setattr(executor, "_replan_with_fallback", replan)
+
+#     with pytest.raises(NoCoverageError) as caught:
+#         executor.execute(plan)
+
+#     assert caught.value is error
+#     execute_plan.assert_called_once()
+#     replan.assert_not_called()
