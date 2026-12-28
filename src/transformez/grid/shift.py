@@ -26,7 +26,7 @@ from pyproj import CRS
 from rasterio.transform import from_bounds, Affine
 
 from fetchez.spatial import parse_region, Region
-from fetchez.utils import str_or, str2inc
+from fetchez.utils import str_or
 
 from transformez import __version__
 from transformez.progress import ProgressCallback, report_progress
@@ -172,12 +172,18 @@ class ShiftGrid:
             cache_dir=self.cache_dir,
         )
 
-    def write(self, filename: str | Path | None = None, **kwargs):
+    def write(
+        self,
+        filename: str | Path | None = None,
+        **kwargs,
+    ) -> Path:
         from transformez.grid.io import GridWriter
 
         path = Path(filename) if filename is not None else self.storage_path()
-        logger.debug(f"Saving shift grid to {path}...")
-        GridWriter.write(
+
+        logger.debug("Saving shift grid to %s...", path)
+
+        return GridWriter.write(
             path,
             self.array,
             self.region,
@@ -186,7 +192,6 @@ class ShiftGrid:
             tags=self.provenance,
             **kwargs,
         )
-        return path
 
 
 def _region_crs(
@@ -211,6 +216,9 @@ def _region_to_wgs84(
     region: Region,
     fallback_crs: CRS | None = None,
 ) -> Region:
+    if not region.valid_p():
+        raise ValueError(f"Invalid transformation region: {region}")
+
     working_region = region.copy()
 
     region_crs = _region_crs(working_region, fallback_crs)
@@ -223,6 +231,9 @@ def _region_to_wgs84(
 
     if region_crs != CRS.from_epsg(4326):
         working_region.warp("EPSG:4326")
+
+    if not working_region.is_geographic_envelope():
+        raise ValueError(f"Invalid WGS84 transformation region: {working_region}")
 
     return working_region
 
@@ -309,10 +320,21 @@ def build_shift_grid(
         progress_callback: Callback for progress reporting.
 
     Returns:
-        GeneratedGrid, or None if failed.
+        ShiftGrid containing the generated vertical corrections,
+        spatial metadata, and transformation provenance.
+
+    Raises:
+        ValueError: If the supplied references, region, increment,
+        or transformation parameters are invalid.
+        Exception: Resource acquisition and transformation execution
+        failures propagate to the caller.
     """
 
-    from transformez.reference.executor import ExecutionContext, TransformationExecutor
+    from transformez.reference.executor import (
+        ExecutionContext,
+        TransformationExecutor,
+        NoCoverageError,
+    )
     from transformez.reference.resolver import resolve_reference
     from transformez.reference.planner import TransformationPlanner
 
@@ -335,22 +357,37 @@ def build_shift_grid(
         region_obj = region
     else:
         regions = parse_region(region)
+
         if not regions:
             raise ValueError(f"Could not parse region: {region}")
+
         region_obj = regions[0]
 
-    if isinstance(region_obj, Region):
-        wgs84_region = _region_to_wgs84(region_obj, src_ref.horizontal)
+    if not isinstance(region_obj, Region) or not region_obj.valid_p():
+        raise ValueError(f"Invalid transformation region: {region!r}")
 
-    try:
-        inc_val = str2inc(str(increment))
-        nx = int(wgs84_region.width / inc_val)
-        ny = int(wgs84_region.height / inc_val)
-    except Exception as e:
-        logger.error(f"Invalid increment '{increment}': {e}")
-        raise
+    wgs84_region = _region_to_wgs84(
+        region_obj,
+        src_ref.horizontal,
+    )
 
-    report_progress(progress_callback, 10, "setup", "Sanitized region.")
+    x_inc, y_inc = wgs84_region.increment_pair(increment)
+
+    nx = int(wgs84_region.width / x_inc)
+    ny = int(wgs84_region.height / y_inc)
+
+    if nx <= 0 or ny <= 0:
+        raise ValueError(
+            f"Increment {increment!r} produces an invalid grid shape "
+            f"({ny}, {nx}) for region {wgs84_region}."
+        )
+
+    report_progress(
+        progress_callback,
+        10,
+        "setup",
+        "Sanitized region.",
+    )
 
     effective_epoch_in = str_or(src_ref.coordinate_epoch, epoch_in)
     effective_epoch_out = str_or(dst_ref.coordinate_epoch, epoch_out)
@@ -404,64 +441,67 @@ def build_shift_grid(
         "transformation",
         "Context established, beginning execution.",
     )
-    try:
-        executor = TransformationExecutor(context=context)
-        result = executor.execute(plan)
-        shift_array = result.shift
-        trace = result.trace
-        uncertainty_array = None
 
-        if verbose or logger.isEnabledFor(logging.DEBUG):
-            logger.info("-" * 60)
-            logger.info(
-                "Transformation Execution Trace: %s -> %s",
-                datum_in,
-                datum_out,
+    executor = TransformationExecutor(context=context)
+    result = executor.execute(plan)
+    shift_array = result.shift
+    trace = result.trace
+    uncertainty_array = None
+
+    if shift_array.shape != (ny, nx):
+        raise ValueError(
+            f"Executor returned shift grid with shape "
+            f"{shift_array.shape}; expected ({ny}, {nx})."
+        )
+
+    valid_mask = np.isfinite(shift_array)
+    valid_count = int(np.count_nonzero(valid_mask))
+    total_count = shift_array.size
+
+    coverage = 100.0 * valid_count / total_count if total_count else 0.0
+
+    if valid_count == 0:
+        raise NoCoverageError(
+            message=(
+                f"No valid vertical transformation coverage for "
+                f"{datum_in} -> {datum_out} in {wgs84_region}."
             )
+        )
 
-            if not plan.steps:
-                logger.info("  Identity Transformation (No Shift Required)")
-            else:
-                for step_desc in trace:
-                    logger.info("  %s", step_desc)
-
-            valid_mask = np.isfinite(shift_array)
-            valid_count = int(np.count_nonzero(valid_mask))
-            total_count = shift_array.size
-
-            coverage = 100.0 * valid_count / total_count if total_count else 0.0
-
-            logger.info(
-                "  => Valid transformation coverage: %.2f%% (%d/%d cells)",
-                coverage,
-                valid_count,
-                total_count,
-            )
-
-            if valid_count == 0:
-                logger.info("  => No valid vertical transformation available.")
-            else:
-                valid_values = shift_array[valid_mask]
-
-                if not np.any(valid_values):
-                    logger.info("  => Zero vertical shift across valid cells.")
-                else:
-                    logger.info(
-                        "  => Vertical Shift (Mean: %.3fm | Min: %.3fm | Max: %.3fm)",
-                        np.mean(valid_values, dtype=np.float64),
-                        np.min(valid_values),
-                        np.max(valid_values),
-                    )
-
-            logger.info("-" * 60)
-
-    except Exception as exc:
-        logger.exception(
-            "Failed to generate shift grid: %s -> %s",
+    if verbose or logger.isEnabledFor(logging.DEBUG):
+        logger.info("-" * 60)
+        logger.info(
+            "Transformation Execution Trace: %s -> %s",
             datum_in,
             datum_out,
         )
-        raise RuntimeError("Transformation failed to generate a shift grid.") from exc
+
+        if not plan.steps:
+            logger.info("  Identity Transformation (No Shift Required)")
+        else:
+            for step_desc in trace:
+                logger.info("  %s", step_desc)
+
+        logger.info(
+            "  => Valid transformation coverage: %.2f%% (%d/%d cells)",
+            coverage,
+            valid_count,
+            total_count,
+        )
+
+        valid_values = shift_array[valid_mask]
+
+        if not np.any(valid_values):
+            logger.info("  => Zero vertical shift across valid cells.")
+        else:
+            logger.info(
+                "  => Vertical Shift (Mean: %.3fm | Min: %.3fm | Max: %.3fm)",
+                np.mean(valid_values, dtype=np.float64),
+                np.min(valid_values),
+                np.max(valid_values),
+            )
+
+        logger.info("-" * 60)
 
     report_progress(progress_callback, 90, "finalize", "Transformation complete.")
     provenance = {

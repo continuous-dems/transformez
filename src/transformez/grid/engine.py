@@ -34,6 +34,7 @@ from scipy.interpolate import Rbf
 from pyproj import CRS
 
 from fetchez.spatial import Region, parse_region
+from fetchez.utils.output import atomic_output
 
 from transformez.utils import UNITS
 from transformez.grid.shift import ShiftGrid
@@ -617,11 +618,25 @@ class GridEngine:
         z_unit_in: str = "m",
         z_unit_out: str = "m",
     ) -> bool:
+        """Apply an aligned vertical shift grid to a source DEM.
+
+        The output raster is written atomically and published only
+        after successful writing and dataset closure. An existing
+        destination is preserved if the operation fails.
+
+        Returns:
+            True on successful completion.
+
+        Raises:
+            ValueError: If the shift grid does not align with the source DEM.
+            Exception: If raster reading, transformation, writing, or
+            output publication fails.
+        """
 
         factor_in = UNITS.get_unit_factor_m(z_unit_in)
         factor_out = UNITS.get_unit_factor_m(z_unit_out)
 
-        try:
+        with atomic_output(dst_dem) as temporary:
             with rasterio.open(src_dem) as src:
                 if shift_grid.shape != (src.height, src.width):
                     raise ValueError(
@@ -648,19 +663,14 @@ class GridEngine:
                 profile.update(nodata=nodata)
                 profile.update(crs=src_horz)
 
-                with rasterio.open(dst_dem, "w", **profile) as dst:
+                with rasterio.open(temporary, "w", **profile) as dst:
                     dst.update_tags(**shift_grid.provenance)
 
                     for _ji, window in dst.block_windows(1):
-                        data_chunk = src.read(1, window=window).astype(np.float32)
-                        if np.isnan(nodata):
-                            if np.all(np.isnan(data_chunk)):
-                                dst.write(data_chunk, 1, window=window)
-                                continue
-                        else:
-                            if np.all((data_chunk == nodata) | np.isnan(data_chunk)):
-                                dst.write(data_chunk, 1, window=window)
-                                continue
+                        data_chunk = src.read(
+                            1,
+                            window=window,
+                        ).astype(np.float32)
 
                         row_start = int(window.row_off)
                         row_end = int(window.row_off + window.height)
@@ -672,37 +682,26 @@ class GridEngine:
                             col_start:col_end,
                         ]
 
-                        if src.nodata is None or np.isnan(src.nodata):
-                            valid_mask = (~np.isnan(data_chunk)) & (
-                                ~np.isnan(local_shift)
-                            )
-                        else:
-                            valid_mask = (
-                                (data_chunk != nodata)
-                                & (~np.isnan(data_chunk))
-                                & (~np.isnan(local_shift))
-                            )
+                        valid_mask = np.isfinite(data_chunk) & np.isfinite(local_shift)
 
-                        data_meters = data_chunk[valid_mask] * factor_in
-                        data_shifted_meters = data_meters + local_shift[valid_mask]
+                        if src.nodata is not None and np.isfinite(src.nodata):
+                            valid_mask &= data_chunk != src.nodata
 
-                        data_chunk[valid_mask] = data_shifted_meters / factor_out
+                        if valid_mask.any():
+                            data_meters = data_chunk[valid_mask] * factor_in
+                            shifted_meters = data_meters + local_shift[valid_mask]
+
+                            data_chunk[valid_mask] = shifted_meters / factor_out
+
                         data_chunk[~valid_mask] = nodata
 
                         dst.write(data_chunk, 1, window=window)
 
-            logger.info(f"Successfully wrote transformed DEM to: {dst_dem}")
-            return True
-
-        except Exception as _exc:
-            logger.exception(
-                "Failed to apply shift grid: %s -> %s",
-                shift_grid.source_reference,
-                shift_grid.target_reference,
-            )
-            # We should raise here, but not now.
-            # raise RuntimeError("Transformation failed to apply a shift grid.") from exc
-            return False
+        logger.info(f"Successfully wrote transformed DEM to: {dst_dem}")
+        # Maybe return the output grid here instead of true, retain
+        # true return for now for compatibility, but we should rethink
+        # this in the future at some point.
+        return True
 
     @staticmethod
     def reproject_grid(

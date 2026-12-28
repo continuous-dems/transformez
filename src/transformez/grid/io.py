@@ -12,8 +12,6 @@ Grid Writing.
 """
 
 import logging
-import os
-import tempfile
 from pathlib import Path
 from typing import Optional, Dict, Any, Mapping
 
@@ -22,7 +20,7 @@ import rasterio
 from rasterio.transform import from_origin
 
 from fetchez.spatial import Region, parse_region
-
+from fetchez.utils.output import atomic_output
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +50,14 @@ class GridWriter:
         Returns:
             Path to the written GeoTIFF.
 
-        The grid is written to a temporary file in the same directory and moved
-        into place with an atomic rename, so a reader never sees a partly written
-        grid: grids in a shared cache are rewritten while other threads or
-        processes may be reading them.
+
+        The grid is written atomically using Fetchez's atomic_output
+        utility. The destination is replaced only after the raster has
+        been successfully written and closed, preserving existing grids
+        if writing fails and preventing readers from observing partially
+        written grids in shared caches.
         """
         filename = Path(filename).with_suffix(".tif")
-        filename.parent.mkdir(parents=True, exist_ok=True)
 
         rows, cols = data.shape
         if transform is None:
@@ -66,23 +65,22 @@ class GridWriter:
                 regions = parse_region(region)
                 if not regions:
                     raise ValueError(f"Could not parse region: {region}")
+
                 region = regions[0]
             if isinstance(region, Region):
                 xmin, xmax, ymin, ymax = region
             else:
                 raise ValueError(f"Could not parse region: {region}")
+
             res_x = (xmax - xmin) / cols
             res_y = (ymax - ymin) / rows
             transform = from_origin(xmin, ymax, res_x, res_y)
 
         raster_crs = crs.to_wkt() if hasattr(crs, "to_wkt") else crs
-        fd, tmp_name = tempfile.mkstemp(
-            dir=filename.parent, prefix=f".{filename.name}.", suffix=".tmp.tif"
-        )
-        os.close(fd)
-        try:
+
+        with atomic_output(filename) as temporary:
             with rasterio.open(
-                tmp_name,
+                temporary,
                 "w",
                 driver="GTiff",
                 height=rows,
@@ -98,8 +96,5 @@ class GridWriter:
                 dst.write(data.astype("float32"), 1)
                 if tags:
                     dst.update_tags(**tags)
-            Path(tmp_name).replace(filename)
-        except BaseException:
-            Path(tmp_name).unlink(missing_ok=True)
-            raise
+
         return filename

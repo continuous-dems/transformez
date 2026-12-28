@@ -42,13 +42,25 @@ class UnsupportedOperationError(ExecutionError):
 
 
 class NoCoverageError(ExecutionError):
-    """A planned operation has no usable geographic coverage."""
+    """A transformation or planned operation has no usable coverage."""
 
-    def __init__(self, operation: GridOperation):
+    def __init__(
+        self,
+        operation: GridOperation | None = None,
+        *,
+        message: str | None = None,
+    ) -> None:
         self.operation = operation
-        super().__init__(
-            f"No geographic coverage for {operation.reference.reference.id!r}."
-        )
+
+        if message is None:
+            if operation is not None:
+                message = (
+                    f"No geographic coverage for {operation.reference.reference.id!r}."
+                )
+            else:
+                message = "No valid transformation coverage."
+
+        super().__init__(message)
 
 
 @dataclass(frozen=True, slots=True)
