@@ -87,9 +87,6 @@ def _proj_models() -> tuple[str, ...]:
     }
 
     for binding in OPERATION_BINDINGS.values():
-        if binding.provider != "proj":
-            continue
-
         if binding.engine not in {"geoid_grid", "proj"}:
             continue
 
