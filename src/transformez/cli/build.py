@@ -3,14 +3,15 @@
 
 """
 transformez.cli.build
-~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~
 
 :copyright: (c) 2010-2026 Regents of the University of Colorado
 :license: MIT, see LICENSE for more details.
 """
 
-import sys
 import click
+from pathlib import Path
+import logging
 
 from fetchez.cli.utils import FetchezMainCommand
 
@@ -18,12 +19,23 @@ from transformez import api
 from transformez.progress import ProgressEvent
 
 
+logger = logging.getLogger(__name__)
+
+
 # =====================================================================
 # GENERATE SHIFT GRID
 # =====================================================================
 @click.command("build", cls=FetchezMainCommand)
 @click.option("-R", "--region", required=True, help="Bounding box or location string.")
-@click.option("-E", "--increment", required=True, help="Resolution (e.g., 1s, 30m).")
+@click.option(
+    "-E",
+    "--increment",
+    required=True,
+    help=(
+        "Grid resolution (e.g., 1s, (1/9)s, 30e for meters, "
+        "or 1s/3s for separate X/Y increments)."
+    ),
+)
 @click.option(
     "-I",
     "--input-datum",
@@ -101,9 +113,12 @@ def build(
     )
     click.echo(f"   Shift: {input_datum} ➔ {output_datum} @ {increment}")
 
-    out_fn = (
-        out
-        or f"shift_{input_datum.replace(':', '_')}_to_{output_datum.replace(':', '_')}.tif"
+    out_fn = str(
+        Path(
+            out
+            or f"shift_{input_datum.replace(':', '_')}_to_"
+            f"{output_datum.replace(':', '_')}.tif"
+        ).with_suffix(".tif")
     )
 
     def cli_callback(event: ProgressEvent):
@@ -111,29 +126,42 @@ def build(
             f"[{event.progress:<3}%] ({event.stage}): {event.message}", fg="cyan"
         )
 
-    result = api.generate_grid(
-        region=region,
-        increment=increment,
-        datum_in=input_datum,
-        datum_out=output_datum,
-        decay_pixels=decay_pixels,
-        decay_distance_m=decay_distance,
-        buffer_distance_m=buffer_distance,
-        max_vdatum_extension_m=max_vdatum_extension,
-        extrapolate_inland=extrapolate_inland,
-        out_fn=out_fn,
-        use_stations=use_stations,
-        verbose=True,
-        progress_callback=cli_callback,
+    try:
+        result = api.generate_grid(
+            region=region,
+            increment=increment,
+            datum_in=input_datum,
+            datum_out=output_datum,
+            decay_pixels=decay_pixels,
+            decay_distance_m=decay_distance,
+            buffer_distance_m=buffer_distance,
+            max_vdatum_extension_m=max_vdatum_extension,
+            extrapolate_inland=extrapolate_inland,
+            out_fn=out_fn,
+            use_stations=use_stations,
+            verbose=True,
+            progress_callback=cli_callback,
+        )
+    except Exception as exc:
+        logger.debug(
+            "Failed to generate shift grid.",
+            exc_info=True,
+        )
+
+        raise click.ClickException(f"Failed to generate shift grid: {exc}") from exc
+
+    click.secho(
+        f"Successfully generated shift grid: {out_fn}",
+        fg="green",
+        bold=True,
     )
 
-    if preview and result is not None:
-        api.plot_grid(result, region)
-
-    if result is not None:
-        click.secho(
-            f"Successfully generated shift grid: {out_fn}", fg="green", bold=True
-        )
-    else:
-        click.secho("Failed to generate shift grid.", fg="red")
-        sys.exit(1)
+    if preview:
+        try:
+            api.plot_grid(result, region)
+        except Exception as exc:
+            click.secho(
+                f"Grid was generated, but preview failed: {exc}",
+                fg="yellow",
+                err=True,
+            )

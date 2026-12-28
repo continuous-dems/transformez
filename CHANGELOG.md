@@ -35,9 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Use standard `dtu-subset` fetchez bundle for DTU fetching.
 * Removed fetchez integration 'dtu' module.
 * Update fetchez integration modules.base to use current error handling and atomic outputs.
+* `generate_grid` and `transform_raster` now raise the original exception when they fail, instead of a generic `RuntimeError` or returning `None`. Grid acquisition and execution errors are still `RuntimeError` subclasses.
+* Raise `NoCoverageError` when a shift grid has no valid cells for the requested region or raster.
+* Reject regions that extend past ±180° longitude or ±90° latitude.
+* Accept separate X/Y increments, such as `1s/3s`.
 
 ### Fixed
 
+* Write transformed DEMs atomically, so a failed transformation no longer damages an existing output.
 * Fixed incorrect operation dispatch during targeted prefetching.
 * Prevented incomplete resource acquisition from being reported as successful prefetching.
 * Distinguished geographically unavailable resources from failed downloads, missing files, and unsuccessful archive extraction.

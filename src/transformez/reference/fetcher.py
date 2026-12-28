@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 MIN_VDATUM_FALLBACK_CELLS = 4
 
 
-class MissingGridError(Exception):
+class MissingGridError(RuntimeError):
     """Raised when a required shift grid cannot be fetched or is unavailable."""
 
     pass

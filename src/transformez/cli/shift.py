@@ -3,19 +3,22 @@
 
 """
 transformez.cli.shift
-~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~
 
 :copyright: (c) 2010-2026 Regents of the University of Colorado
 :license: MIT, see LICENSE for more details.
 """
 
-import sys
 import click
 from pathlib import Path
+import logging
 
 from fetchez.cli.utils import FetchezMainCommand
 
 from transformez import api
+
+
+logger = logging.getLogger(__name__)
 
 
 # =====================================================================
@@ -87,7 +90,7 @@ from transformez import api
 )
 def transform_raster(
     input_file: Path,
-    input_datum: str,
+    input_datum: str | None,
     output_datum: str,
     in_units: str,
     out_units: str,
@@ -105,25 +108,33 @@ def transform_raster(
     click.secho(f"Transforming raster: {input_file}", fg="cyan", bold=True)
     click.echo(f"   Shift: {input_datum} ➔ {output_datum}")
 
-    result = api.transform_raster(
-        input_raster=input_file,
-        datum_in=input_datum,
-        datum_out=output_datum,
-        decay_pixels=decay_pixels,
-        decay_distance_m=decay_distance,
-        buffer_distance_m=buffer_distance,
-        max_vdatum_extension_m=max_vdatum_extension,
-        extrapolate_inland=extrapolate_inland,
-        output_raster=out,
-        z_unit_in=in_units,
-        z_unit_out=out_units,
-        use_stations=use_stations,
-        save_shift=save_shift,
-        verbose=True,
-    )
+    try:
+        result = api.transform_raster(
+            input_raster=input_file,
+            datum_in=input_datum,
+            datum_out=output_datum,
+            decay_pixels=decay_pixels,
+            decay_distance_m=decay_distance,
+            buffer_distance_m=buffer_distance,
+            max_vdatum_extension_m=max_vdatum_extension,
+            extrapolate_inland=extrapolate_inland,
+            output_raster=out,
+            z_unit_in=in_units,
+            z_unit_out=out_units,
+            use_stations=use_stations,
+            save_shift=save_shift,
+            verbose=True,
+        )
+    except Exception as exc:
+        logger.debug(
+            "Shift grid generation failed.",
+            exc_info=True,
+        )
 
-    if result:
-        click.secho(f"Successfully transformed raster: {result}", fg="green", bold=True)
-    else:
-        click.secho("Failed to transform raster.", fg="red")
-        sys.exit(1)
+        raise click.ClickException(f"Failed to transform raster: {exc}") from exc
+
+    click.secho(
+        f"Successfully transformed raster: {result}",
+        fg="green",
+        bold=True,
+    )

@@ -74,7 +74,7 @@ def generate_grid(
     use_stations: bool = False,
     verbose: bool = False,
     progress_callback: ProgressCallback | None = None,
-) -> Optional[np.ndarray]:
+) -> np.ndarray:
     """Generate a vertical shift grid for a specific region.
 
     Args:
@@ -93,14 +93,18 @@ def generate_grid(
             coverage may extend the effective water domain.
         extrapolate_inland: No decay will be performed and the shift values
              will be extrapolated for the entire region.
-        out_fn: If provided, saves the grid to this file (.tif or .gtx).
+        out_fn: If provided, saves the grid to this file (.tif).
         cache_dir: Path to store downloaded grids.
         use_stations: Force RBF interpolation using live tide stations.
         verbose: Enable debug logging.
         progress_callback: Callback for progress reporting.
 
     Returns:
-        2D vertical shift grid, or None if failed.
+        Two-dimensional array of vertical corrections in meters.
+
+    Raises:
+        Exception: Grid generation or output writing failures
+        propagate to the caller.
     """
 
     cache_dir = (
@@ -124,9 +128,9 @@ def generate_grid(
         progress_callback,
     )
 
-    if out_fn:
-        shift_grid.write(out_fn)
-        logger.info(f"Saved shift grid to {out_fn}")
+    if out_fn is not None:
+        written_path = shift_grid.write(out_fn)
+        logger.info("Saved shift grid to %s", written_path)
 
     return shift_grid.array
 
@@ -208,7 +212,7 @@ def transform_raster(
     use_stations: bool = False,
     save_shift: bool = False,
     verbose: bool = False,
-) -> Optional[str]:
+) -> str:
     """Apply a vertical datum transformation directly to an existing raster file.
 
     Args:
@@ -235,7 +239,19 @@ def transform_raster(
         verbose: Enable debug logging.
 
     Returns:
-        Path to the transformed output raster, or None if failed.
+        Path to the successfully transformed output raster.
+
+    Raises:
+        ValueError: If the source raster or transformation
+        parameters are invalid.
+        Exception: Transformation and raster output failures
+        propagate to the caller.
+
+    Notes:
+        The transformed raster is published atomically. When
+        save_shift=True, the accompanying shift grid is written
+        separately. Failure to write the shift grid does not roll
+        back an already completed raster transformation.
     """
 
     import rasterio
@@ -332,7 +348,17 @@ def transform_raster(
         dst_shape=(ny, nx),
     )
 
-    success = GridEngine.apply_vertical_shift(
+    if not aligned_shift.has_coverage:
+        from transformez.reference.executor import NoCoverageError
+
+        raise NoCoverageError(
+            message=(
+                "The aligned vertical shift grid contains no valid "
+                f"transformation coverage for {input_raster}."
+            )
+        )
+
+    GridEngine.apply_vertical_shift(
         src_dem=input_raster,
         shift_grid=aligned_shift,
         dst_dem=output_raster,
@@ -344,7 +370,7 @@ def transform_raster(
         shift_fn = output_raster.with_name(f"{output_raster.stem}_shiftgrid.tif")
         aligned_shift.write(shift_fn)
 
-    return str(output_raster) if success else None
+    return str(output_raster)
 
 
 class PointTransformer:
@@ -400,6 +426,8 @@ class PointTransformer:
         self.raster_query: RasterQuery | None
 
         self.horz_transformer = components.horizontal
+
+        self.grid_path: Path | None
 
         if components.vertical is not None:
             self.grid_path = components.vertical.write()

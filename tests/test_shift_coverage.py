@@ -14,6 +14,9 @@ from transformez.grid.shift import ShiftGrid, build_shift_grid
 from transformez.reference.executor import TransformationExecutor
 from transformez.reference.parser import parse_reference
 from transformez.reference.planner import TransformationPlanner
+from transformez.reference.executor import (
+    NoCoverageError,
+)
 
 
 @pytest.fixture
@@ -87,7 +90,6 @@ def test_reprojected_grid_coverage(make_grid):
 @pytest.mark.parametrize(
     "values, percent, message, statistics",
     [
-        ([np.nan] * 4, "0.00%", "no valid vertical transformation available", None),
         ([0.0] * 4, "100.00%", "zero vertical shift", None),
         ([0, np.nan, 0, np.nan], "50.00%", "zero vertical shift", None),
         ([1, np.nan, -1, 0], "75.00%", "vertical shift", (0, -1, 1)),
@@ -122,8 +124,11 @@ def test_execution_coverage(caplog, tmp_path, values, percent, message, statisti
         assert f"mean: {mean:.3f}" in log
         assert f"min: {minimum:.3f}" in log
         assert f"max: {maximum:.3f}" in log
-    elif not grid.has_coverage:
+    else:
         assert "mean:" not in log
+
+    assert grid.has_coverage
+
     np.testing.assert_array_equal(grid.array, original)
     np.testing.assert_array_equal(array, original)
 
@@ -148,19 +153,67 @@ def test_identity_depends_on_plan_not_trace(caplog, tmp_path, identity):
     assert ("identity transformation" in caplog.text.lower()) is identity
 
 
-def test_execution_exception_logging(caplog, tmp_path):
+def test_execution_exception_propagation(tmp_path):
+    """Executor failures propagate without being wrapped."""
+
     error = ValueError("synthetic execution failure")
-    with patch.object(TransformationExecutor, "execute", side_effect=error):
-        with caplog.at_level(logging.ERROR, logger="transformez.grid.shift"):
-            with pytest.raises(RuntimeError) as exc:
-                build_shift_grid(
-                    region=[-124, -122, 36, 38],
-                    increment=1.0,
-                    datum_in="vdatum:mllw",
-                    datum_out="epsg:5703",
-                    cache_dir=tmp_path,
-                )
-    assert exc.value.__cause__ is error
-    assert "{exc}" not in caplog.text
-    assert "synthetic execution failure" in caplog.text
-    assert any(record.exc_info for record in caplog.records)
+
+    with patch.object(
+        TransformationExecutor,
+        "execute",
+        side_effect=error,
+    ):
+        with pytest.raises(
+            ValueError,
+            match="synthetic execution failure",
+        ) as exc:
+            build_shift_grid(
+                region=[-124, -122, 36, 38],
+                increment=1.0,
+                datum_in="vdatum:mllw",
+                datum_out="epsg:5703",
+                cache_dir=tmp_path,
+            )
+
+    assert exc.value is error
+
+
+@pytest.mark.parametrize("verbose", [True, False])
+@pytest.mark.parametrize(
+    "values",
+    [
+        [np.nan] * 4,
+        [np.inf, -np.inf, np.nan, np.nan],
+    ],
+)
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_execution_no_coverage(tmp_path, values, verbose):
+    """Entirely invalid grids must fail regardless of verbosity."""
+
+    array = np.array(values, dtype=np.float32).reshape(2, 2)
+    original = array.copy()
+
+    result = SimpleNamespace(
+        shift=array,
+        trace=["+ [Mock operation]"],
+    )
+
+    with patch.object(
+        TransformationExecutor,
+        "execute",
+        return_value=result,
+    ):
+        with pytest.raises(
+            NoCoverageError,
+            match="No valid vertical transformation coverage",
+        ):
+            build_shift_grid(
+                region=[-124, -122, 36, 38],
+                increment=1.0,
+                datum_in="vdatum:mllw",
+                datum_out="epsg:5703",
+                cache_dir=tmp_path,
+                verbose=verbose,
+            )
+
+    np.testing.assert_array_equal(array, original)
