@@ -110,6 +110,9 @@ class GridFetcher:
             **kwargs,
         )
 
+        if not files:
+            return []
+
         valid: List[Path] = []
         for name in files:
             if not isinstance(name, str):
@@ -151,6 +154,12 @@ class GridFetcher:
 
             elif fn.suffix.casefold() in {".gtx", ".tif", ".grd", ".nc", ".mss"}:
                 valid.append(fn)
+
+        if not valid:
+            raise MissingGridError(
+                f"Resources were discovered for '{module_name}', "
+                "but no usable raster files were acquired."
+            )
 
         return valid
 
@@ -491,25 +500,48 @@ class GridFetcher:
         entries: list[dict[str, Any]] = []
 
         for _owner, entry in results or []:
-            if entry.get("status", 0) != 0:
-                continue
+            status = entry.get("status", 0)
+
+            if status != 0:
+                raise MissingGridError(
+                    f"VDatum resource {entry.get('url', '<unknown>')!r} "
+                    f"returned non-zero status ({status}) from Fetchez."
+                )
 
             dst_fn = entry.get("dst_fn")
-            if not dst_fn:
-                continue
+
+            if not dst_fn or not Path(dst_fn).exists():
+                raise MissingGridError(
+                    f"VDatum resource {entry.get('url', '<unknown>')!r} "
+                    f"has no usable local file: {dst_fn!r}."
+                )
 
             entries.append(entry)
 
+        if not entries:
+            raise MissingGridError(
+                f"VDatum resources were discovered for '{datatype}', "
+                "but no usable entries were acquired."
+            )
+
         return entries
 
-    def _fetch_vdatum_model_grid(
+    def fetch_vdatum_model_paths(
         self,
         model_name: str,
-    ) -> np.ndarray:
+    ) -> list[Path]:
+        """Acquire VDatum model resources without evaluating them."""
+
         entries = self._fetch_vdatum_entries(model_name)
 
         if not entries:
-            raise MissingGridError(f"VDatum model '{model_name}' is unavailable.")
+            logger.debug(
+                "No regional VDatum model resources for '%s'.",
+                model_name,
+            )
+            return []
+        # if not entries:
+        #     raise MissingGridError(f"VDatum model '{model_name}' is unavailable.")
 
         grid_paths: list[Path] = []
 
@@ -549,6 +581,17 @@ class GridFetcher:
             raise MissingGridError(
                 f"VDatum model '{model_name}' produced no usable GTX grids."
             )
+
+        return grid_paths
+
+    def _fetch_vdatum_model_grid(
+        self,
+        model_name: str,
+    ) -> np.ndarray:
+
+        grid_paths = self.fetch_vdatum_model_paths(model_name)
+        if not grid_paths:
+            raise MissingGridError(f"VDatum model '{model_name}' is unavailable.")
 
         return GridEngine.load_and_interpolate(
             grid_paths,

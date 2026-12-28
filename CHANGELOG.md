@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* Comprehensive regional prefetch resource inventory derived from supported reference bindings and ancillary resource requirements.
+* Lightweight transformation execution and sampled coverage validation during targeted prefetch.
+* Acquisition summaries reporting acquired, unavailable, and failed resources.
+* Regression tests covering prefetch orchestration, resource acquisition, geographic absence, and transformation failure handling.
+
+### Changed
+
+* Refactored targeted prefetching to reuse the reference transformation executor, inheriting normal transformation planning, geographic fallbacks, and execution validation.
+* Reworked full regional prefetching into an independent resource acquisition operation using a declarative inventory of supported transformation resources.
+* Separated VDatum xGEOID resource acquisition from numerical grid evaluation, allowing acquisition logic to be shared between prefetch and production transformations.
+* Moved prefetch implementation into `transformez.reference.prefetch`, simplifying the public API.
 * Add configurable missing-coverage policies (`nan`, `raise` and `preserve`) to `PointTransformer`, defaulting to NaN elevations for points without valid vertical corrections.
 * Add regression tests for raster sampling, missing transformation coverage, and point transformation policies.
 
@@ -26,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Update fetchez integration modules.base to use current error handling and atomic outputs.
 
 ### Fixed
+
+* Fixed incorrect operation dispatch during targeted prefetching.
+* Prevented incomplete resource acquisition from being reported as successful prefetching.
+* Distinguished geographically unavailable resources from failed downloads, missing files, and unsuccessful archive extraction.
+* Corrected regional xGEOID absence handling when prefetching outside supported coverage areas.
+* Improved consistency of region CRS normalization between prefetching and production grid generation.
 * Prevent point transformations from silently applying zero vertical corrections when transformation coverage is unavailable.
 * Improve raster sampling to respect nodata metadata, validity masks, and non-finite raster values, including integer rasters.
 * Safely handle non-finite and out-of-bounds query coordinates.
