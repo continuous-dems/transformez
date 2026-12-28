@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+* Comprehensive regional prefetch resource inventory derived from supported reference bindings and ancillary resource requirements.
+* Lightweight transformation execution and sampled coverage validation during targeted prefetch.
+* Acquisition summaries reporting acquired, unavailable, and failed resources.
+* Regression tests covering prefetch orchestration, resource acquisition, geographic absence, and transformation failure handling.
+
 ### Changed
 
+* Refactored targeted prefetching to reuse the reference transformation executor, inheriting normal transformation planning, geographic fallbacks, and execution validation.
+* Reworked full regional prefetching into an independent resource acquisition operation using a declarative inventory of supported transformation resources.
+* Separated VDatum xGEOID resource acquisition from numerical grid evaluation, allowing acquisition logic to be shared between prefetch and production transformations.
+* Moved prefetch implementation into `transformez.reference.prefetch`, simplifying the public API.
 * Migrate DTU25 Mean Sea Surface acquisition to Fetchez's `dtu-subset` bundle, using h5py and HTTP byte-range requests for efficient remote spatial subsetting.
 * Extend the reference grid fetcher to support Fetchez bundles alongside existing data modules.
 * Reuse discovered VDatum coverage pairs during mosaic construction, eliminating redundant acquisition calls.
@@ -21,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* Fixed incorrect operation dispatch during targeted prefetching.
+* Prevented incomplete resource acquisition from being reported as successful prefetching.
+* Distinguished geographically unavailable resources from failed downloads, missing files, and unsuccessful archive extraction.
+* Corrected regional xGEOID absence handling when prefetching outside supported coverage areas.
+* Improved consistency of region CRS normalization between prefetching and production grid generation.
 * Remove the dependency on GDAL's Linux-specific remote NetCDF functionality for DTU25 acquisition, addressing reported failures in global tidal transformations on Windows.
 * Improve global model acquisition reliability through Fetchez's validated subset caching, retry handling and atomic output.
 
