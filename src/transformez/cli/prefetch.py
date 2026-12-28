@@ -3,7 +3,7 @@
 
 """
 transformez.cli.prefetch
-~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 :copyright: (c) 2010-2026 Regents of the University of Colorado
 :license: MIT, see LICENSE for more details.
@@ -11,6 +11,7 @@ transformez.cli.prefetch
 
 import sys
 import click
+from pathlib import Path
 
 from fetchez.cli.utils import FetchezMainCommand
 
@@ -23,24 +24,26 @@ from transformez import api
 @click.option(
     "-I",
     "--input-datum",
-    help="Source Datum (Optional: limits fetch to specific chain).",
+    help="Source reference for a targeted prefetch.",
 )
 @click.option(
     "-O",
     "--output-datum",
-    help="Target Datum (Optional: limits fetch to specific chain).",
+    help="Target reference for a targeted prefetch.",
 )
 @click.option(
     "--all",
     "fetch_all",
     is_flag=True,
-    help="Download all available transformation datasets for the region.",
+    help=("Acquire all supported transformation resources available for the region."),
 )
+@click.option("--cache-dir", help="The cache directory to hold the fetched references.")
 def prefetch(
     region: str,
     input_datum: str | None,
     output_datum: str | None,
     fetch_all: bool,
+    cache_dir: str | Path,
 ) -> None:
     """Download transformation data for offline use.
 
@@ -60,6 +63,7 @@ def prefetch(
         datum_out=output_datum,
         fetch_all=fetch_all,
         verbose=True,
+        cache_dir=cache_dir,
     )
 
     if result:

@@ -30,7 +30,7 @@ Usage::
 import logging
 from pathlib import Path
 import numpy as np
-from typing import List, Union, Optional, Tuple, Any
+from typing import List, Union, Optional, Tuple, Any, Literal
 from dataclasses import dataclass
 
 from pyproj import Transformer, CRS
@@ -43,10 +43,12 @@ from transformez.reference.types import ReferenceInput
 from transformez.reference.parser import parse_reference
 from transformez.grid.shift import ShiftGrid, build_shift_grid
 
-
 from fetchez.spatial import parse_region, Region
 
 logger = logging.getLogger(__name__)
+
+
+MissingCoveragePolicy = Literal["nan", "raise", "preserve"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,8 +376,22 @@ def transform_raster(
 class PointTransformer:
     """Unified API for transforming spatial coordinates (X, Y, Z).
 
-    Handles horizontal reprojection, vertical datum shifts via cached grids,
-    and Z-unit scaling (e.g., feet to meters) internally.
+    Handles horizontal reprojection, vertical datum shifts via cached
+    grids, and vertical unit conversion.
+
+    Missing vertical transformation coverage is controlled by
+    ``handle_missing_coverage``:
+
+    - ``"nan"``: Return NaN elevations for points without a valid
+      vertical correction (default).
+    - ``"raise"``: Raise ValueError if any queried point lacks a valid
+      vertical correction.
+    - ``"preserve"``: Retain the original elevation without applying
+      a vertical datum correction. Horizontal reprojection and
+      vertical unit conversion are still performed.
+
+    The preserve policy may produce elevations with mixed vertical
+    references and should only be used when explicitly intended.
     """
 
     def __init__(
@@ -386,7 +402,16 @@ class PointTransformer:
         z_unit_in: str = "m",
         z_unit_out: str = "m",
         cache_dir: Optional[str | Path] = None,
+        handle_missing_coverage: MissingCoveragePolicy = "nan",
     ):
+        if handle_missing_coverage not in ("nan", "raise", "preserve"):
+            raise ValueError(
+                f"Invalid missing coverage policy: "
+                f"{handle_missing_coverage!r}. "
+                "Expected 'nan', 'raise', or 'preserve'."
+            )
+
+        self.handle_missing_coverage = handle_missing_coverage
         cache_dir = (
             Path(cache_dir)
             if cache_dir is not None
@@ -406,7 +431,7 @@ class PointTransformer:
 
         if components.vertical is not None:
             self.grid_path = components.vertical.write()
-            self.raster_query = RasterQuery(self.grid_path)
+            self.raster_query = RasterQuery(self.grid_path, default_nodata=np.nan)
         else:
             self.grid_path = None
             self.raster_query = None
@@ -442,6 +467,20 @@ class PointTransformer:
             q_y = np.array([y]) if is_scalar else np.array(y)
 
             shift_meters = self.raster_query.query(q_x, q_y)
+            missing = ~np.isfinite(shift_meters)
+
+            if missing.any():
+                if self.handle_missing_coverage == "raise":
+                    raise ValueError(
+                        "Vertical transformation unavailable for "
+                        f"{np.count_nonzero(missing)}/{missing.size} points."
+                    )
+
+                elif self.handle_missing_coverage == "preserve":
+                    shift_meters = np.where(missing, 0.0, shift_meters)
+
+                else:
+                    shift_meters = np.where(missing, np.nan, shift_meters)
 
             z_meters = (np.array(z) * self.factor_in) + shift_meters
             z_out = z_meters / self.factor_out
@@ -470,236 +509,61 @@ def prefetch_region(
     cache_dir: Optional[str | Path] = None,
     verbose: bool = True,
 ) -> bool:
-    """Pre-download transformation resources for offline use.
+    """Populate the transformation resource cache.
 
-    Targeted prefetching uses the reference parser, resolver, and planner to
-    determine the same execution path that a real transformation would use,
-    then asks `GridFetcher` to acquire the resources required by each
-    planned grid operation.
+    Targeted mode executes a lightweight transformation,
+    acquiring the resources required by its resolved plan.
 
-    Args:
-        region: Bounds as [W, E, S, N], a ``loc:`` string, or a Region object.
-        datum_in: Source reference used to build a targeted prefetch plan.
-        datum_out: Target reference used to build a targeted prefetch plan.
-        fetch_all: Fetch resources for all registered operation bindings.
-        cache_dir: Directory where downloaded assets will be cached.
-        verbose: Enable detailed logging.
+    Full mode acquires supported transformation resources
+    applicable to the requested region.
 
     Returns:
-        True if prefetching completed without a fatal error, False otherwise.
+        True if the requested prefetch operation succeeded,
+        otherwise False.
     """
 
-    from transformez.reference.bindings import OPERATION_BINDINGS
-    from transformez.reference.fetcher import GridFetcher
-    from transformez.reference.planner import (
-        FrameOperation,
-        GridOperation,
-        TransformationPlanner,
+    from transformez.reference.prefetch import (
+        prefetch_all_resources,
+        prefetch_transformation,
     )
-    from transformez.reference.resolver import resolve_reference
 
     cache_path = (
         Path(cache_dir) if cache_dir is not None else Path.cwd() / "transformez_cache"
     )
-    cache_path.mkdir(parents=True, exist_ok=True)
 
-    if isinstance(region, Region):
-        region_obj = region.copy()
-    else:
-        regions = parse_region(region)
-        if not regions:
-            raise ValueError(f"Could not parse region: {region}")
-        region_obj = regions[0]
-
-    # Transformation resources are stored and sampled in the engine's WGS84
-    # working domain. Normalize projected/geographic regions when an SRS is known.
-    region_srs = getattr(region_obj, "srs", None)
-    if region_srs:
-        if isinstance(region_srs, (list, tuple)):
-            if len(region_srs) != 1:
-                raise ValueError(
-                    f"Region must contain exactly one CRS, got {region_srs!r}"
-                )
-            region_srs = region_srs[0]
-
-        parsed_region_ref = parse_reference(region_srs)
-        region_crs = parsed_region_ref.horizontal
-        if region_crs is not None:
-            region_obj.srs = region_crs.to_epsg() or region_crs.to_wkt()
-            if region_crs.to_epsg() != 4326:
-                region_obj.warp("EPSG:4326")
-
-    logger.info(f"Initiating offline prefetch for region: {region_obj}")
-
-    # Resource discovery only needs a tiny target grid. The fetcher still uses
-    # the requested geographic region, so downloaded subsets retain useful
-    # spatial coverage without allocating a production-size shift grid.
-    fetcher = GridFetcher(
-        region=region_obj,
-        nx=10,
-        ny=10,
-        cache_dir=cache_path,
-        verbose=verbose,
-    )
-
-    def _prefetch_grid_operation(step: GridOperation) -> None:
-        """Acquire resources required by one planned grid operation."""
-
-        binding = step.binding
-        model = step.reference.model or binding.default_model
-
-        if binding.engine == "vdatum_grid":
-            if binding.provider_datum is None:
-                raise ValueError(
-                    f"VDatum binding {binding.reference_id!r} "
-                    "does not define provider_datum."
-                )
-            fetcher.fetch_vdatum_chain(
-                binding.provider_datum,
-                model,
-            )
-            return
-
-        if binding.engine == "global_model":
-            if binding.provider_datum is None:
-                raise ValueError(
-                    f"Global-model binding {binding.reference_id!r} "
-                    "does not define provider_datum."
-                )
-            fetcher.fetch_global_chain(
-                binding.provider_datum,
-                model=binding.provider,
-            )
-            return
-
-        if binding.engine in {"geoid_grid", "proj"}:
-            if model is None:
-                raise ValueError(
-                    f"Binding {binding.reference_id!r} does not define "
-                    "an executable geoid/model."
-                )
-            fetcher.fetch_geoid(model)
-            return
-
-        if binding.engine == "htdp":
-            return
-
-        raise ValueError(
-            f"Unsupported prefetch engine {binding.engine!r} "
-            f"for {binding.reference_id!r}."
-        )
+    full_mode = fetch_all or (datum_in is None and datum_out is None)
 
     try:
-        if fetch_all or (datum_in is None and datum_out is None):
-            logger.info(
-                "Mode: FULL PREFETCH. Fetching resources for all registered "
-                "reference bindings..."
-            )
+        cache_path.mkdir(parents=True, exist_ok=True)
 
-            # Dist2Coast is a shared ancillary resource used by tidal/global
-            # coastal processing but is not itself represented by a reference.
-            logger.info(" -> Fetching shared Dist2Coast coastal context...")
-            try:
-                fetcher.fetch_grid("dist2coast", variant="base")
-            except Exception as exc:
-                logger.warning(f"    - Dist2Coast unavailable: {exc}")
-
-            # Fetch every unique executable resource represented by the current
-            # operation registry. Deduplicate equivalent provider/model requests
-            # so aliases or multiple CRSs do not trigger redundant downloads.
-            seen: set[tuple[str, str | None, str | None, str | None]] = set()
-
-            for reference_id, binding in sorted(OPERATION_BINDINGS.items()):
-                resource_key = (
-                    binding.engine,
-                    binding.provider,
-                    binding.provider_datum,
-                    binding.default_model,
-                )
-                if resource_key in seen:
-                    continue
-                seen.add(resource_key)
-
-                if binding.engine == "htdp":
-                    logger.debug(
-                        "    - %s uses HTDP; no gridded resource to prefetch.",
-                        reference_id,
-                    )
-                    continue
-
-                logger.info(
-                    " -> %s [%s / %s]",
-                    reference_id,
-                    binding.engine,
-                    binding.provider,
-                )
-
-                class _ReferenceView:
-                    model = binding.default_model
-
-                class _StepView:
-                    binding = binding
-                    reference = _ReferenceView()
-
-                step = _StepView()
-
-                try:
-                    _prefetch_grid_operation(step)  # type: ignore[arg-type]
-                except Exception as exc:
-                    # Full mode is best-effort by design: one unavailable model
-                    # should not prevent the remaining registered resources from
-                    # being cached.
-                    logger.warning(
-                        "    - Skipping %s: %s",
-                        reference_id,
-                        exc,
-                    )
-
-        else:
+        if not full_mode:
             if datum_in is None or datum_out is None:
                 raise ValueError(
-                    "Targeted prefetch requires both datum_in and datum_out. "
-                    "Use fetch_all=True to prefetch all registered resources."
+                    "Targeted prefetch requires both datum_in and datum_out."
                 )
 
-            source = resolve_reference(parse_reference(datum_in))
-            target = resolve_reference(parse_reference(datum_out))
-            plan = TransformationPlanner.build_plan(source, target)
-
-            logger.info(
-                "Mode: TARGETED PREFETCH for planned chain (%s -> %s)...",
-                datum_in,
-                datum_out,
+            success = prefetch_transformation(
+                region=region,
+                datum_in=datum_in,
+                datum_out=datum_out,
+                cache_dir=cache_path,
+                verbose=verbose,
             )
 
-            if not plan.steps:
-                logger.info(
-                    "Transformation is an identity; no vertical resources "
-                    "need to be downloaded."
-                )
+        else:
+            success = prefetch_all_resources(
+                region=region,
+                cache_dir=cache_path,
+                verbose=verbose,
+            )
 
-            for plan_step in plan.steps:
-                if isinstance(plan_step, FrameOperation):
-                    logger.info(
-                        " -> HTDP frame operation ID %s -> ID %s "
-                        "(no gridded resource to prefetch)",
-                        plan_step.source_id,
-                        plan_step.target_id,
-                    )
-                    continue
+        if success:
+            logger.info("Successfully completed regional prefetch.")
+        else:
+            logger.error("Regional prefetch incomplete.")
 
-                if isinstance(step, GridOperation):
-                    logger.info(
-                        " -> %s [%s / %s]",
-                        plan_step.binding.reference_id,
-                        plan_step.binding.engine,
-                        plan_step.binding.provider,
-                    )
-                    _prefetch_grid_operation(step)
-
-        logger.info("Successfully populated offline cache!")
-        return True
+        return success
 
     except Exception as exc:
-        logger.error(f"Prefetch failed: {exc}")
+        logger.exception("Prefetch failed: %s", exc)
         return False

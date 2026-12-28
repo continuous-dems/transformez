@@ -3,7 +3,7 @@
 
 """
 transformez.utils
-~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~
 
 This holds various utility functions.
 
@@ -117,7 +117,10 @@ class RasterQuery:
         self.default_nodata = default_nodata
 
         with rasterio.open(filename) as src:
-            self.data = src.read(1)
+            self.data = (
+                src.read(1, masked=True).astype(np.float64).filled(self.default_nodata)
+            )
+
             self.crs = src.crs
             self.transform = src.transform
             self.inv_transform = ~src.transform
@@ -125,9 +128,7 @@ class RasterQuery:
             self.width = src.width
             self.height = src.height
 
-            if src.nodata is not None:
-                self.data[self.data == src.nodata] = self.default_nodata
-            self.data = np.nan_to_num(self.data, nan=self.default_nodata)
+            self.data[~np.isfinite(self.data)] = self.default_nodata
 
     def query(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """Query the raster at given X, Y numpy arrays.
@@ -149,16 +150,44 @@ class RasterQuery:
             elif self.bounds.left >= 0 and np.any(q_x < 0):
                 q_x = np.where(q_x < 0, q_x + 360, q_x)
 
-        cols_f, rows_f = self.inv_transform * (q_x, q_y)
+        results = np.full(
+            q_x.shape,
+            self.default_nodata,
+            dtype=self.data.dtype,
+        )
 
-        cols = np.floor(cols_f).astype(int)
-        rows = np.floor(rows_f).astype(int)
+        # Only transform finite input coordinates.
+        finite = np.isfinite(q_x) & np.isfinite(q_y)
 
-        valid = (rows >= 0) & (rows < self.height) & (cols >= 0) & (cols < self.width)
+        if not finite.any():
+            return results
 
-        results = np.full_like(q_x, self.default_nodata, dtype=self.data.dtype)
-        if np.any(valid):
-            results[valid] = self.data[rows[valid], cols[valid]]
+        cols_f, rows_f = self.inv_transform * (
+            q_x[finite],
+            q_y[finite],
+        )
+
+        # Check bounds before converting to integer indices.
+        inside = (
+            np.isfinite(cols_f)
+            & np.isfinite(rows_f)
+            & (cols_f >= 0)
+            & (cols_f < self.width)
+            & (rows_f >= 0)
+            & (rows_f < self.height)
+        )
+
+        sampled = np.full(
+            cols_f.shape,
+            self.default_nodata,
+            dtype=self.data.dtype,
+        )
+
+        cols = np.floor(cols_f[inside]).astype(np.intp)
+        rows = np.floor(rows_f[inside]).astype(np.intp)
+
+        sampled[inside] = self.data[rows, cols]
+        results[finite] = sampled
 
         return results
 

@@ -25,7 +25,7 @@ from .planner import (
     TransformationPlan,
     TransformationPlanner,
 )
-from transformez.engines.htdp import HTDP
+from transformez.engines.htdp import HTDP, HTDPExecutionError
 
 from .parser import parse_reference
 from .resolver import resolve_reference
@@ -383,15 +383,28 @@ class TransformationExecutor:
                 "HTDP FrameOperation requires concrete input and output epochs."
             )
 
-        shift = self.htdp.run_grid(
-            region=self.context.region,
-            nx=self.context.nx,
-            ny=self.context.ny,
-            frame_id_in=operation.source_id,
-            frame_id_out=operation.target_id,
-            epoch_in=str(operation.epoch_in),
-            epoch_out=str(operation.epoch_out),
-        )
+        try:
+            shift = self.htdp.run_grid(
+                region=self.context.region,
+                nx=self.context.nx,
+                ny=self.context.ny,
+                frame_id_in=operation.source_id,
+                frame_id_out=operation.target_id,
+                epoch_in=str(operation.epoch_in),
+                epoch_out=str(operation.epoch_out),
+            )
+        except HTDPExecutionError as exc:
+            raise ExecutionError(
+                f"HTDP frame transformation failed: "
+                f"ID:{operation.source_id}@{operation.epoch_in} -> "
+                f"ID:{operation.target_id}@{operation.epoch_out}: "
+                f"{exc}"
+            ) from exc
+
+        if not np.isfinite(shift).all():
+            raise ExecutionError(
+                "HTDP frame transformation returned non-finite shifts."
+            )
 
         desc = f"HTDP(ID:{operation.source_id}@{operation.epoch_in} -> ID:{operation.target_id}@{operation.epoch_out})"
         return shift, desc
