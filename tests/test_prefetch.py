@@ -3,6 +3,7 @@
 import logging
 from types import SimpleNamespace
 from unittest.mock import Mock
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -166,8 +167,11 @@ def test_full_prefetch(inventory, region, tmp_path, caplog, mode):
 
 def test_resource_inventory():
     resources = {r.name: r for r in pf.PREFETCH_RESOURCES}
-    print(resources)
-    print(pf.PREFETCH_RESOURCES)
+    counts = Counter(resource.name for resource in pf.PREFETCH_RESOURCES)
+
+    duplicates = {name: count for name, count in counts.items() if count > 1}
+
+    assert not duplicates, f"Duplicate prefetch resources: {duplicates}"
     assert len(resources) == len(pf.PREFETCH_RESOURCES)
     assert {
         "dist2coast",
