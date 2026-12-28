@@ -661,8 +661,6 @@ class GridFetcher:
         epoch_out: str | None = None,
     ) -> np.ndarray:
         """Generate an HTDP ellipsoidal shift between two bound native frames."""
-        if source_frame.casefold() == target_frame.casefold():
-            return np.zeros((self.ny, self.nx), dtype=np.float32)
 
         source = HTDP_FRAME_BINDINGS.get(source_frame)
         target = HTDP_FRAME_BINDINGS.get(target_frame)
@@ -672,6 +670,20 @@ class GridFetcher:
                 "Missing HTDP frame binding for VDatum normalization: "
                 f"{source_frame} -> {target_frame}"
             )
+
+        source_epoch = float(
+            epoch_in if epoch_in is not None else source.reference_epoch
+        )
+        target_epoch = float(
+            epoch_out if epoch_out is not None else target.reference_epoch
+        )
+
+        # Identity requires both the reference frame and epoch to agree.
+        if (
+            source_frame.casefold() == target_frame.casefold()
+            and source_epoch == target_epoch
+        ):
+            return np.zeros((self.ny, self.nx), dtype=np.float32)
 
         return self.htdp_tool.run_grid(
             region=self.region,
