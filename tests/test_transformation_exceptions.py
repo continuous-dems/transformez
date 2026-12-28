@@ -9,9 +9,19 @@ import rasterio
 from click.testing import CliRunner
 from rasterio.transform import from_origin
 from transformez import api
+from transformez.grid.engine import GridCorruptionError
 from transformez.reference.executor import ExecutionError, NoCoverageError
+from transformez.reference.fetcher import MissingGridError
 from transformez.cli.build import build as build_command
 from transformez.cli.shift import transform_raster as shift_command
+
+
+@pytest.mark.parametrize(
+    "error", [ExecutionError, NoCoverageError, MissingGridError, GridCorruptionError]
+)
+def test_transformation_errors_are_runtime_errors(error):
+    # Callers that catch RuntimeError must keep catching failed transformations.
+    assert issubclass(error, RuntimeError)
 
 
 @pytest.mark.parametrize("stage", ["build", "write"])
