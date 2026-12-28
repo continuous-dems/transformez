@@ -61,7 +61,7 @@ def user_htdp_dir() -> Path:
     return Path.home() / ".local" / "share" / "transformez" / "bin"
 
 
-def resolve_htdp_path(version: str = "3.6.0") -> Path | None:
+def resolve_htdp_path(version: str = DEFAULT_HTDP_VERSION) -> Path | None:
     clean_version = version.removeprefix("v.")
     suffix = ".exe" if sys.platform == "win32" else ""
 
@@ -520,11 +520,19 @@ def install_htdp_binary(
         source_dir = extract_dir / source_root
 
         if sys.platform == "win32":
-            exe = next(source_dir.rglob("*.exe"), None)
+            exe = source_dir / "htdp.exe"
+
+            if not exe.is_file():
+                raise HTDPInstallError(
+                    f"HTDP {clean_version} archive contains no "
+                    "expected HTDP executable."
+                )
+
             if exe is None:
                 raise HTDPInstallError(
                     f"HTDP {clean_version} archive contains no executable."
                 )
+
             shutil.copy2(exe, target_path)
 
         else:
