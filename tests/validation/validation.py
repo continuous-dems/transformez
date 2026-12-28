@@ -705,7 +705,7 @@ def validate_tectonics() -> Dict[str, Any]:
         rq_jp = RasterQuery(jp_tif, default_nodata=-9999.0)
         jp_shift = rq_jp.query([139.25], [35.25])[0]
 
-        jp_pass = not np.isnan(jp_shift)
+        jp_pass = bool(np.isfinite(jp_shift) and jp_shift != -9999.0)
         stats["Japan (East Longitude)"] = {
             "shift": f"{jp_shift:.4f} m",
             "status": "PASS" if jp_pass else "FAIL",

@@ -30,7 +30,7 @@ Usage::
 import logging
 from pathlib import Path
 import numpy as np
-from typing import List, Union, Optional, Tuple, Any
+from typing import List, Union, Optional, Tuple, Any, Literal
 from dataclasses import dataclass
 
 from pyproj import Transformer, CRS
@@ -46,6 +46,9 @@ from transformez.grid.shift import ShiftGrid, build_shift_grid
 from fetchez.spatial import parse_region, Region
 
 logger = logging.getLogger(__name__)
+
+
+MissingCoveragePolicy = Literal["nan", "raise", "preserve"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,8 +350,22 @@ def transform_raster(
 class PointTransformer:
     """Unified API for transforming spatial coordinates (X, Y, Z).
 
-    Handles horizontal reprojection, vertical datum shifts via cached grids,
-    and Z-unit scaling (e.g., feet to meters) internally.
+    Handles horizontal reprojection, vertical datum shifts via cached
+    grids, and vertical unit conversion.
+
+    Missing vertical transformation coverage is controlled by
+    ``handle_missing_coverage``:
+
+    - ``"nan"``: Return NaN elevations for points without a valid
+      vertical correction (default).
+    - ``"raise"``: Raise ValueError if any queried point lacks a valid
+      vertical correction.
+    - ``"preserve"``: Retain the original elevation without applying
+      a vertical datum correction. Horizontal reprojection and
+      vertical unit conversion are still performed.
+
+    The preserve policy may produce elevations with mixed vertical
+    references and should only be used when explicitly intended.
     """
 
     def __init__(
@@ -359,7 +376,16 @@ class PointTransformer:
         z_unit_in: str = "m",
         z_unit_out: str = "m",
         cache_dir: Optional[str | Path] = None,
+        handle_missing_coverage: MissingCoveragePolicy = "nan",
     ):
+        if handle_missing_coverage not in ("nan", "raise", "preserve"):
+            raise ValueError(
+                f"Invalid missing coverage policy: "
+                f"{handle_missing_coverage!r}. "
+                "Expected 'nan', 'raise', or 'preserve'."
+            )
+
+        self.handle_missing_coverage = handle_missing_coverage
         cache_dir = (
             Path(cache_dir)
             if cache_dir is not None
@@ -377,7 +403,7 @@ class PointTransformer:
 
         if components.vertical is not None:
             self.grid_path = components.vertical.write()
-            self.raster_query = RasterQuery(self.grid_path)
+            self.raster_query = RasterQuery(self.grid_path, default_nodata=np.nan)
         else:
             self.grid_path = None
             self.raster_query = None
@@ -413,6 +439,20 @@ class PointTransformer:
             q_y = np.array([y]) if is_scalar else np.array(y)
 
             shift_meters = self.raster_query.query(q_x, q_y)
+            missing = ~np.isfinite(shift_meters)
+
+            if missing.any():
+                if self.handle_missing_coverage == "raise":
+                    raise ValueError(
+                        "Vertical transformation unavailable for "
+                        f"{np.count_nonzero(missing)}/{missing.size} points."
+                    )
+
+                elif self.handle_missing_coverage == "preserve":
+                    shift_meters = np.where(missing, 0.0, shift_meters)
+
+                else:
+                    shift_meters = np.where(missing, np.nan, shift_meters)
 
             z_meters = (np.array(z) * self.factor_in) + shift_meters
             z_out = z_meters / self.factor_out
