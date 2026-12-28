@@ -45,7 +45,7 @@ os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 logger = logging.getLogger(__name__)
 
 
-class GridCorruptionError(Exception):
+class GridCorruptionError(RuntimeError):
     """Raised when a fetched grid cannot be read successfully."""
 
     def __init__(
