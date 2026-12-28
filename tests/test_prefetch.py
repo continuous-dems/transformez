@@ -212,3 +212,45 @@ def test_api_mode_selection(monkeypatch, tmp_path, source, target, all_flag, exp
 def test_invalid_region(monkeypatch, tmp_path):
     monkeypatch.setattr(pf, "parse_region", lambda region: [])
     assert not api.prefetch_region("invalid", fetch_all=True, cache_dir=tmp_path)
+
+
+def test_xgeoid_resource_inventory():
+    from transformez.reference.bindings import OPERATION_BINDINGS
+    from transformez.reference.prefetch import PREFETCH_RESOURCES
+    from transformez.reference.vdatum import VDATUM_TSS_REFERENCES
+
+    expected_models = {
+        binding.provider_datum.casefold()
+        for binding in OPERATION_BINDINGS.values()
+        if (
+            binding.provider == "vdatum"
+            and binding.provider_datum is not None
+            and binding.provider_datum.casefold().startswith("xgeoid")
+        )
+    }
+
+    expected_models.update(
+        reference.split(":")[-1].casefold()
+        for reference in VDATUM_TSS_REFERENCES.values()
+        if reference.casefold().startswith("vdatum:xgeoid")
+    )
+
+    resources = [
+        resource
+        for resource in PREFETCH_RESOURCES
+        if resource.name.startswith("vdatum:xgeoid")
+    ]
+
+    assert len(resources) == len(expected_models)
+
+    assert {resource.name for resource in resources} == {
+        f"vdatum:{model}" for model in expected_models
+    }
+
+    for resource in resources:
+        model = resource.name.split(":")[-1]
+
+        assert resource.module == "vdatum"
+        assert resource.acquisition == "vdatum_model"
+        assert resource.options == {"model_name": model}
+        assert resource.allow_empty is True
