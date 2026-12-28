@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-
+* Detect HTDP-reported abnormal termination even when the executable returns a successful process exit status.
+* Include bounded HTDP stdout and stderr diagnostics in transformation execution errors, and accept string or Path control-file arguments.
 * Migrate DTU25 Mean Sea Surface acquisition to Fetchez's `dtu-subset` bundle, using h5py and HTTP byte-range requests for efficient remote spatial subsetting.
 * Extend the reference grid fetcher to support Fetchez bundles alongside existing data modules.
 * Reuse discovered VDatum coverage pairs during mosaic construction, eliminating redundant acquisition calls.
@@ -21,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* Fixed HTDP failures when temporary directory paths exceed HTDP's internal filename length limitation by executing HTDP in an isolated workspace using relative filenames.
+* Prevented failed HTDP reference frame transformations from silently returning zero corrections.
+* Added strict validation of HTDP output grids, including incomplete, duplicate, and non-finite transformation results.
+* Improved HTDP subprocess diagnostics and propagation of execution errors through the reference transformation engine.
+* Added regression tests for HTDP workspace handling, output validation, and transformation failure propagation.
 * Remove the dependency on GDAL's Linux-specific remote NetCDF functionality for DTU25 acquisition, addressing reported failures in global tidal transformations on Windows.
 * Improve global model acquisition reliability through Fetchez's validated subset caching, retry handling and atomic output.
 
