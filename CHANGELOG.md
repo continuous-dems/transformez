@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added regression tests for HTDP workspace handling, output validation, and transformation failure propagation.
 * Remove the dependency on GDAL's Linux-specific remote NetCDF functionality for DTU25 acquisition, addressing reported failures in global tidal transformations on Windows.
 * Improve global model acquisition reliability through Fetchez's validated subset caching, retry handling and atomic output.
+* Fix `transformez htdp install` running `make` in the filesystem root instead of the extracted HTDP source folder.
+* Fix `transformez htdp run --control`, which never ran HTDP, and exit with an error when HTDP fails.
 
 ## [1.0.2] - 2026-12-22
 ### Added
