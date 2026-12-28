@@ -16,14 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* Prevent logging configuration from leaking between tests, ensuring consistent diagnostic capture during full test suite runs.
 * Refactored targeted prefetching to reuse the reference transformation executor, inheriting normal transformation planning, geographic fallbacks, and execution validation.
 * Reworked full regional prefetching into an independent resource acquisition operation using a declarative inventory of supported transformation resources.
 * Separated VDatum xGEOID resource acquisition from numerical grid evaluation, allowing acquisition logic to be shared between prefetch and production transformations.
 * Moved prefetch implementation into `transformez.reference.prefetch`, simplifying the public API.
 * Add configurable missing-coverage policies (`nan`, `raise` and `preserve`) to `PointTransformer`, defaulting to NaN elevations for points without valid vertical corrections.
 * Add regression tests for raster sampling, missing transformation coverage, and point transformation policies.
-
-### Changed
 * Detect HTDP-reported abnormal termination even when the executable returns a successful process exit status.
 * Include bounded HTDP stdout and stderr diagnostics in transformation execution errors, and accept string or Path control-file arguments.
 * Migrate DTU25 Mean Sea Surface acquisition to Fetchez's `dtu-subset` bundle, using h5py and HTTP byte-range requests for efficient remote spatial subsetting.
